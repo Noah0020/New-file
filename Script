@@ -14,18 +14,18 @@ local Debris           = game:GetService("Debris")
 local LP               = Players.LocalPlayer
 
 local Theme = {
-    BackgroundColor = Color3.fromRGB(7, 13, 9),
-    MainColor = Color3.fromRGB(13, 24, 17),
-    AccentColor = Color3.fromRGB(57, 255, 120),
-    OutlineColor = Color3.fromRGB(28, 62, 40),
-    FontColor = Color3.fromRGB(228, 255, 236),
+    BackgroundColor = Color3.fromRGB(15, 10, 6),
+    MainColor = Color3.fromRGB(27, 18, 11),
+    AccentColor = Color3.fromRGB(255, 140, 30),
+    OutlineColor = Color3.fromRGB(68, 44, 22),
+    FontColor = Color3.fromRGB(255, 241, 228),
 }
 for k, v in pairs(Theme) do Library.Scheme[k] = v end
 
 local Window = Library:CreateWindow({
-    Title = "Radium UI",
-    Footer = "Radium v1.0 | RightShift to hide",
-    Icon = "atom",
+    Title = "Mittens Hub",
+    Footer = "Mittens v1.0 | RightShift to hide",
+    Icon = "cat",
     Center = true,
     AutoShow = true,
     Resizable = true,
@@ -35,13 +35,31 @@ local Window = Library:CreateWindow({
 })
 
 local Tabs = {
+    Home     = Window:AddTab("Home", "house"),
     ESP      = Window:AddTab("ESP", "eye"),
     AutoBlock= Window:AddTab("Auto Block", "shield"),
     Combat   = Window:AddTab("Combat", "crosshair"),
-    Main     = Window:AddTab("Main", "house"),
+    Main     = Window:AddTab("Main", "user"),
     Utility  = Window:AddTab("Utility", "wrench"),
     Settings = Window:AddTab("Settings", "settings"),
 }
+
+-- Session / execute stats (persisted when writefile available)
+local SessionStart = os.clock()
+local ExecCount = 1
+pcall(function()
+    local path = "MittensHub/exec_count.txt"
+    if isfile and isfile(path) then
+        local n = tonumber(readfile(path))
+        if n then ExecCount = n + 1 end
+    end
+    if writefile then
+        if not isfolder or not isfolder("MittensHub") then
+            pcall(function() if makefolder then makefolder("MittensHub") end end)
+        end
+        writefile(path, tostring(ExecCount))
+    end
+end)
 
 local function notify(title, text)
     Library:Notify({ Title = title, Description = text, Time = 4 })
@@ -64,7 +82,7 @@ local Settings = {
     HitboxTransparency   = 0.5,
     HitboxMultiplier     = 1,
     HitboxDistance       = 3,
-    HitboxColor          = Color3.fromRGB(57, 255, 120),
+    HitboxColor          = Color3.fromRGB(255, 140, 30),
     HitboxShowOutline    = true,
     HitboxOutlineTransp  = 0.6,
     -- ── HDT ─────────────────────────────────────────────────────────
@@ -714,31 +732,33 @@ local function stopABBoxLoop()
     ABBox.stopGen = ABBox.stopGen + 1
 end
 
---═ HDT — integrated with Auto Block (Main tab) ════════════════════════════
-local HDT = {
-    enabled     = false,
-    speed       = 40,
-    delay       = 0.05,
-    duration    = 0.6,
-    debounce    = false,
-    lastDamage  = 0,
-    WC = nil, CH = nil, RT = nil, CA = nil,
-    DMG_TRACKED = {},
-}
-local HDT_BIND  = "Radium_HDT_Move"
-local HDT_ANIMS = {
-    ["72722244508749"]   = true,
-    ["96959123077498"]   = true,
-    ["95802026624883"]   = true,
-    ["140671644163156"]  = true,
-    ["100926346851492"]  = true,
-}
+--═ HDT (working) ═══════════════════════════════════════════════════════════
+local KillerState = KillerState or { isKiller = false }
+task.spawn(function()
+    while not _G._ShuttingDown do
+        local c = LP.Character
+        local kf = Workspace:FindFirstChild("Players") and Workspace.Players:FindFirstChild("Killers")
+        KillerState.isKiller = c and kf and c:IsDescendantOf(kf) or false
+        task.wait(1)
+    end
+end)
 
-local function HDT_NearestKiller()
-    local kf = Workspace:FindFirstChild("Players")
-        and Workspace.Players:FindFirstChild("Killers")
+HDT = { enabled = false, speed = 40, delay = 0.05, duration = 0.6, debounce = false, lastDamage = 0, requireDamage = false }
+HDT_BIND = "Radium_HDT_Move"
+HDT_ANIMS = {
+    ["72722244508749"] = true,
+    ["96959123077498"] = true,
+    ["95802026624883"] = true,
+    ["140671644163156"] = true,
+    ["100926346851492"] = true,
+}
+HDT_WC, HDT_CH, HDT_RT, HDT_CA = nil, nil, nil, nil
+
+function HDT_NearestKiller()
+    local kf = Workspace:FindFirstChild("Players") and Workspace.Players:FindFirstChild("Killers")
     if not kf then return nil end
-    local c = LP.Character; local mr = c and c:FindFirstChild("HumanoidRootPart")
+    local c = LP.Character
+    local mr = c and c:FindFirstChild("HumanoidRootPart")
     if not mr then return nil end
     local best, bd = nil, math.huge
     for _, k in ipairs(kf:GetChildren()) do
@@ -753,69 +773,72 @@ local function HDT_NearestKiller()
     return best
 end
 
-local function HDT_Dash(km)
+function HDT_Dash(km)
     if HDT.debounce or not km or not km.Parent then return end
-    local c = LP.Character; if not c then return end
+    local c = LP.Character
+    if not c then return end
     local hrp = c:FindFirstChild("HumanoidRootPart")
-    local h   = c:FindFirstChildOfClass("Humanoid")
+    local h = c:FindFirstChildOfClass("Humanoid")
     if not hrp or not h then return end
     local kr = km:FindFirstChild("HumanoidRootPart") or km.PrimaryPart
     if not kr then return end
     if (kr.Position - hrp.Position).Magnitude < 2.5 then return end
-
     HDT.debounce = true
     local oWS, oAR = h.WalkSpeed, h.AutoRotate
-    h.WalkSpeed = 40; h.AutoRotate = true
+    h.WalkSpeed = HDT.speed or 40
+    h.AutoRotate = true
     local st = tick()
-
     pcall(function() RunService:UnbindFromRenderStep(HDT_BIND) end)
     RunService:BindToRenderStep(HDT_BIND, Enum.RenderPriority.Last.Value + 1, function()
         if not HDT.debounce then
-            pcall(function() RunService:UnbindFromRenderStep(HDT_BIND) end); return
+            pcall(function() RunService:UnbindFromRenderStep(HDT_BIND) end)
+            return
         end
-        if not c.Parent or not km.Parent or not h.Parent then HDT.debounce = false; return end
+        if not c.Parent or not km.Parent or not h.Parent then
+            HDT.debounce = false
+            return
+        end
         local t = km:FindFirstChild("HumanoidRootPart")
         if not t then HDT.debounce = false; return end
         local flat = Vector3.new(t.Position.X - hrp.Position.X, 0, t.Position.Z - hrp.Position.Z)
         if flat.Magnitude <= 2 then HDT.debounce = false; return end
-        h.WalkSpeed = 40; h:Move(flat.Unit, false)
+        h.WalkSpeed = HDT.speed or 40
+        h:Move(flat.Unit, false)
         if tick() - st > HDT.duration then HDT.debounce = false end
     end)
-
     local hb
     hb = RunService.Heartbeat:Connect(function()
-        if not HDT.debounce then
-            if hb then hb:Disconnect() end
-            return
-        end
-        if h and h.Parent then h.WalkSpeed = 40 end
+        if not HDT.debounce then if hb then hb:Disconnect() end; return end
+        if h and h.Parent then h.WalkSpeed = HDT.speed or 40 end
     end)
-
     task.delay(HDT.duration + 0.2, function()
         if HDT.debounce then HDT.debounce = false end
     end)
-
     task.spawn(function()
         while HDT.debounce do task.wait() end
         pcall(function() RunService:UnbindFromRenderStep(HDT_BIND) end)
         if hb and hb.Connected then hb:Disconnect() end
         if h and h.Parent then
             pcall(function()
-                h:Move(Vector3.new(0,0,0), false)
-                h.WalkSpeed  = oWS
+                h:Move(Vector3.new(0, 0, 0), false)
+                h.WalkSpeed = oWS
                 h.AutoRotate = oAR
             end)
         end
     end)
 end
 
-local function HDT_OnAnim(track)
-    if not HDT.enabled or HDT.debounce then return end
-    if tick() - HDT.lastDamage < 0.2 then return end
-    local id; pcall(function() id = tostring(track.Animation and track.Animation.AnimationId or ""):match("%d+") end)
+function HDT_OnAnim(track)
+    if not HDT.enabled or HDT.debounce or KillerState.isKiller then return end
+    if HDT.requireDamage ~= false and (tick() - (HDT.lastDamage or 0)) > 1.25 then return end
+    local id
+    pcall(function()
+        id = tostring(track.Animation and track.Animation.AnimationId or ""):match("%d+")
+    end)
     if not id or not HDT_ANIMS[id] then return end
-    local k = HDT_NearestKiller(); if not k then return end
-    if HDT.delay > 0 then
+    local k = HDT_NearestKiller()
+    if not k then return end
+    if HDT.delay and HDT.delay > 0 then
         task.delay(HDT.delay, function()
             if HDT.enabled and not HDT.debounce then HDT_Dash(k) end
         end)
@@ -824,64 +847,81 @@ local function HDT_OnAnim(track)
     end
 end
 
-local function HDT_TryAttach()
-    local c = LP.Character; if not c then return end
-    local h = c:FindFirstChildOfClass("Humanoid"); if not h then return end
-    local an = h:FindFirstChildOfClass("Animator"); if not an then return end
-    if HDT.CA == an and HDT.WC and HDT.WC.Connected then return end
-    if HDT.WC then pcall(function() HDT.WC:Disconnect() end); HDT.WC = nil end
-    HDT.CA = an
-    HDT.WC = an.AnimationPlayed:Connect(function(track) pcall(HDT_OnAnim, track) end)
+function HDT_TryAttach()
+    local c = LP.Character
+    if not c then return end
+    local h = c:FindFirstChildOfClass("Humanoid")
+    if not h then return end
+    local an = h:FindFirstChildOfClass("Animator")
+    if not an then return end
+    if HDT_CA == an and HDT_WC and HDT_WC.Connected then return end
+    if HDT_WC then pcall(function() HDT_WC:Disconnect() end); HDT_WC = nil end
+    HDT_CA = an
+    HDT_WC = an.AnimationPlayed:Connect(function(track) pcall(HDT_OnAnim, track) end)
 end
 
-local function HDT_StartWatcher()
+function HDT_StartWatcher()
     if not HDT.enabled then return end
     HDT_TryAttach()
-    if not HDT.CH then
-        HDT.CH = LP.CharacterAdded:Connect(function()
-            task.wait(0.3); if HDT.enabled then HDT_TryAttach() end
-            task.wait(1);   if HDT.enabled then HDT_TryAttach() end
+    if not HDT_CH then
+        HDT_CH = LP.CharacterAdded:Connect(function()
+            task.wait(0.3)
+            if HDT.enabled then HDT_TryAttach() end
+            task.wait(1)
+            if HDT.enabled then HDT_TryAttach() end
         end)
     end
-    if not HDT.RT then
-        HDT.RT = task.spawn(function()
+    if not HDT_RT then
+        HDT_RT = task.spawn(function()
             while HDT.enabled do
-                if not HDT.WC or not HDT.WC.Connected then HDT_TryAttach() end
+                if not HDT_WC or not HDT_WC.Connected then HDT_TryAttach() end
                 task.wait(0.5)
             end
-            HDT.RT = nil
+            HDT_RT = nil
         end)
     end
 end
 
-local function HDT_StopWatcher()
+function HDT_StopWatcher()
     HDT.enabled = false
-    if HDT.WC then pcall(function() HDT.WC:Disconnect() end); HDT.WC = nil end
-    if HDT.CH then pcall(function() HDT.CH:Disconnect() end); HDT.CH = nil end
-    if HDT.RT then pcall(task.cancel, HDT.RT); HDT.RT = nil end
-    HDT.CA = nil; HDT.debounce = false
+    if HDT_WC then pcall(function() HDT_WC:Disconnect() end); HDT_WC = nil end
+    if HDT_CH then pcall(function() HDT_CH:Disconnect() end); HDT_CH = nil end
+    if HDT_RT then pcall(task.cancel, HDT_RT); HDT_RT = nil end
+    HDT_CA = nil
+    HDT.debounce = false
     pcall(function() RunService:UnbindFromRenderStep(HDT_BIND) end)
 end
 
--- FIX #1 — tostring(c) as the key; prunes dead entries
-local function HDT_TrackDMG(c)
-    if not c then return end
-    local key = tostring(c)
-    if HDT.DMG_TRACKED[key] then return end
-    HDT.DMG_TRACKED[key] = true
-    task.spawn(function()
-        local h = c:FindFirstChildOfClass("Humanoid") or c:WaitForChild("Humanoid", 5)
-        if not h then return end
-        local prev = h.Health
-        h.HealthChanged:Connect(function(n)
-            if n < prev then HDT.lastDamage = tick() end
-            prev = n
+HDT_DMG_TRACKED = {}
+function HDT_TrackDMG(c)
+    if not c or HDT_DMG_TRACKED[c] then return end
+    HDT_DMG_TRACKED[c] = true
+    local h = c:FindFirstChildOfClass("Humanoid")
+    if not h then
+        task.spawn(function()
+            local hh = c:WaitForChild("Humanoid", 5)
+            if hh and not HDT_DMG_TRACKED[c .. "_hp"] then
+                HDT_DMG_TRACKED[c .. "_hp"] = true
+                local prev = hh.Health
+                hh.HealthChanged:Connect(function(n)
+                    if n < prev then HDT.lastDamage = tick() end
+                    prev = n
+                end)
+            end
         end)
+        return
+    end
+    local prev = h.Health
+    h.HealthChanged:Connect(function(n)
+        if n < prev then HDT.lastDamage = tick() end
+        prev = n
     end)
 end
-task.spawn(function()
-    if LP.Character then HDT_TrackDMG(LP.Character) end
-    LP.CharacterAdded:Connect(function(c) task.wait(0.5); HDT_TrackDMG(c) end)
+
+if LP.Character then HDT_TrackDMG(LP.Character) end
+LP.CharacterAdded:Connect(function(c)
+    task.wait(0.5)
+    HDT_TrackDMG(c)
 end)
 
 --═══════════════════════════════════════════════════════════════════════════
@@ -2291,13 +2331,74 @@ local function Stam_SetInfinite(v)
 end
 
 --═══════════════════════════════════════════════════════════════════════════
+-- UI: HOME TAB — info
+--═══════════════════════════════════════════════════════════════════════════
+local HomeInfo = Tabs.Home:AddGroupbox({ Side = "Left", Name = "Session", IconName = "info" })
+HomeInfo:AddLabel("Player: " .. tostring(LP.DisplayName))
+HomeInfo:AddLabel("UserId: " .. tostring(LP.UserId))
+HomeInfo:AddLabel("Executions: " .. tostring(ExecCount))
+local TimeLabel = HomeInfo:AddLabel("Time in UI: 0s")
+task.spawn(function()
+    while not _G._ShuttingDown do
+        local sec = math.floor(os.clock() - SessionStart)
+        local m = math.floor(sec / 60)
+        local s = sec % 60
+        pcall(function()
+            if TimeLabel and TimeLabel.SetText then
+                TimeLabel:SetText(string.format("Time in UI: %dm %ds", m, s))
+            elseif TimeLabel and TimeLabel.SetValue then
+                TimeLabel:SetValue(string.format("Time in UI: %dm %ds", m, s))
+            end
+        end)
+        task.wait(1)
+    end
+end)
+
+local HomeLookup = Tabs.Home:AddGroupbox({ Side = "Right", Name = "Player Lookup", IconName = "search" })
+HomeLookup:AddInput("LookupName", {
+    Text = "Username or UserId",
+    Default = "",
+    Placeholder = "Enter name or id",
+    Finished = true,
+    Callback = function() end,
+})
+local LookupResult = HomeLookup:AddLabel("Result: —")
+HomeLookup:AddButton({
+    Text = "Get UserId",
+    Func = function()
+        local q = Options.LookupName and Options.LookupName.Value or ""
+        q = tostring(q):gsub("^%s+", ""):gsub("%s+$", "")
+        if q == "" then
+            pcall(function() LookupResult:SetText("Result: empty query") end)
+            return
+        end
+        local asNum = tonumber(q)
+        if asNum then
+            local ok, name = pcall(function() return Players:GetNameFromUserIdAsync(asNum) end)
+            if ok and name then
+                pcall(function() LookupResult:SetText("Result: " .. name .. " (" .. asNum .. ")") end)
+            else
+                pcall(function() LookupResult:SetText("Result: invalid UserId") end)
+            end
+            return
+        end
+        local ok, uid = pcall(function() return Players:GetUserIdFromNameAsync(q) end)
+        if ok and uid then
+            pcall(function() LookupResult:SetText("Result: " .. q .. " → " .. tostring(uid)) end)
+        else
+            pcall(function() LookupResult:SetText("Result: user not found") end)
+        end
+    end,
+})
+
+--═══════════════════════════════════════════════════════════════════════════
 -- UI: SPINNING AVATAR (Main, left)
 --═══════════════════════════════════════════════════════════════════════════
 local AvatarBox = Tabs.Main:AddGroupbox({ Side = "Left", Name = LP.DisplayName, IconName = "user" })
 local View = make("ViewportFrame", {
     Size = UDim2.fromScale(1, 1), ZIndex = 5,
     BackgroundColor3 = Theme.MainColor, BorderSizePixel = 0,
-    Ambient = Color3.fromRGB(170, 200, 175), LightColor = Color3.new(1, 1, 1),
+    Ambient = Color3.fromRGB(205, 185, 165), LightColor = Color3.new(1, 1, 1),
 })
 make("UICorner", { Parent = View, CornerRadius = UDim.new(0, 8) })
 local World = make("WorldModel", { Parent = View })
@@ -2363,7 +2464,7 @@ ABGroup:AddToggle("ShowHitboxVisual", {
     Default = true,
     Callback = function(v) Settings.ShowHitboxVisual = v end,
 }):AddColorPicker("HitboxColor", {
-    Default = Color3.fromRGB(57, 255, 120),
+    Default = Color3.fromRGB(255, 140, 30),
     Title = "Hitbox colour",
     Callback = function(c) Settings.HitboxColor = c end,
 })
@@ -2396,25 +2497,24 @@ ABGroup:AddSlider("HitboxTransparency", {
     Callback = function(v) Settings.HitboxTransparency = v end,
 })
 
-ABGroup:AddButton({
-    Text = "Test Fire Block",
-    Func = function()
-        local ok = fireAB_Switch()
-        notify("Radium", ok and "Block remote fired" or "No RemoteEvent found")
-    end,
-})
-
--- HDT stays on Main
-local HDTGroup = Tabs.Main:AddGroupbox({ Side = "Right", Name = "HDT", IconName = "zap" })
+-- HDT on Auto Block tab
+local HDTGroup = Tabs.AutoBlock:AddGroupbox({ Side = "Right", Name = "HDT", IconName = "zap" })
 
 HDTGroup:AddToggle("HDT_Enabled", {
     Text = "HDT (Dash to Killer)",
-    Tooltip = "Dashes to the killer when a specific animation plays (only outside damage window)",
+    Tooltip = "Dashes to the killer when a tracked animation plays",
     Default = false,
     Callback = function(v)
         HDT.enabled = v
+        Settings.HDT_Enabled = v
         if v then HDT_StartWatcher() else HDT_StopWatcher() end
     end,
+})
+
+HDTGroup:AddToggle("HDT_RequireDamage", {
+    Text = "Require recent damage",
+    Default = false,
+    Callback = function(v) HDT.requireDamage = v end,
 })
 
 HDTGroup:AddSlider("HDT_Speed", {
@@ -2437,8 +2537,62 @@ HDTGroup:AddSlider("HDT_Duration", {
 
 --═══════════════════════════════════════════════════════════════════════════
 -- UI: COMBAT TAB — Aimbot, Silent Aim, Backstab
+-- Character pick → Distance / Lock / Prediction bind to THAT character only
 --═══════════════════════════════════════════════════════════════════════════
 local AimbotGroup = Tabs.Combat:AddGroupbox({ Side = "Left", Name = "Aimbot", IconName = "crosshair" })
+
+local AIM_CHAR_DEFAULTS = {
+    Guest1337 = { Distance = 50, LockDuration = 1.3, Prediction = 0 },
+    Shedlekey = { Distance = 29, LockDuration = 1.2, Prediction = 0 },
+    TwoTime   = { Distance = 29, LockDuration = 0.9, Prediction = 0 },
+    Chance    = { Distance = 50, LockDuration = 1.5, Prediction = 3 },
+    Pizza     = { Distance = 50, LockDuration = 1.2, Prediction = 0 },
+    JaneDoe   = { Distance = 50, LockDuration = 1.1, Prediction = 0 },
+}
+
+local function Aimbot_CurrentName()
+    local sel = GH_Aimbot.Selected and GH_Aimbot.Selected[1]
+    if type(sel) == "string" and GH_Aimbot.AimbotValues[sel] then return sel end
+    return "Guest1337"
+end
+
+local function Aimbot_WriteToChar(field, value)
+    local name = Aimbot_CurrentName()
+    local vals = GH_Aimbot.AimbotValues[name]
+    if not vals then return end
+    vals[field] = value
+    Settings["AimbotGH_" .. name .. "_" .. field] = value
+    -- Chance uses shared Settings keys already used by GH_Start
+    if name == "Chance" then
+        if field == "LockDuration" then Settings.AimbotGH_Chance_LockDuration = value end
+        if field == "Prediction" then Settings.AimbotGH_Chance_Prediction = value end
+        if field == "Delay" then Settings.AimbotGH_Chance_Delay = value end
+    end
+end
+
+local _aimbotSyncing = false
+local function Aimbot_LoadSlidersForChar(name)
+    local vals = GH_Aimbot.AimbotValues[name] or AIM_CHAR_DEFAULTS[name] or AIM_CHAR_DEFAULTS.Guest1337
+    _aimbotSyncing = true
+    pcall(function()
+        if Options.Aim_Distance then Options.Aim_Distance:SetValue(vals.Distance or 50) end
+        if Options.Aim_LockDuration then Options.Aim_LockDuration:SetValue(vals.LockDuration or 1.2) end
+        if Options.Aim_Prediction then Options.Aim_Prediction:SetValue(vals.Prediction or 0) end
+        if Options.Aim_ChanceDelay then Options.Aim_ChanceDelay:SetValue(vals.Delay or Settings.AimbotGH_Chance_Delay or 0.3) end
+        if Options.Aim_ChanceFreeze and Options.Aim_ChanceFreeze.SetValue then
+            Options.Aim_ChanceFreeze:SetValue(vals.FreezeChar == true)
+        end
+        if Options.Aim_PizzaMode and vals.TargetMode then
+            Options.Aim_PizzaMode:SetValue(vals.TargetMode)
+        end
+    end)
+    _aimbotSyncing = false
+    -- Show Chance / Pizza extras via dependency if available
+    pcall(function()
+        if Toggles and Toggles.Aim_ShowChance then Toggles.Aim_ShowChance:SetValue(name == "Chance") end
+        if Toggles and Toggles.Aim_ShowPizza then Toggles.Aim_ShowPizza:SetValue(name == "Pizza") end
+    end)
+end
 
 AimbotGroup:AddToggle("GlobalAimbotEnabled", {
     Text = "Enable Aimbot",
@@ -2460,7 +2614,7 @@ AimbotGroup:AddDropdown("GlobalAimbotMode", {
 })
 
 AimbotGroup:AddDropdown("AimbotSelected", {
-    Text = "Character (pick one)",
+    Text = "Character",
     Multi = false,
     Values = { "Guest1337", "Shedlekey", "TwoTime", "Chance", "Pizza", "JaneDoe" },
     Default = 1,
@@ -2470,131 +2624,84 @@ AimbotGroup:AddDropdown("AimbotSelected", {
         GH_Aimbot.Selected = { name }
         Settings.AimbotSelected = { name }
         GH_ApplySelection()
-        -- Show only the selected character's settings tab
-        pcall(function()
-            if AimbotTabs and AimbotTabs.SetActiveTab then
-                AimbotTabs:SetActiveTab(name)
-            end
-        end)
+        Aimbot_LoadSlidersForChar(name)
     end,
 })
 
 AimbotGroup:AddDivider()
+AimbotGroup:AddLabel("Settings for selected character")
 
-local AimbotTabs = AimbotGroup:AddTabbox("Character Settings")
-local GuestTab = AimbotTabs:AddTab("Guest1337")
-local ShedTab  = AimbotTabs:AddTab("Shedlekey")
-local TwoTab   = AimbotTabs:AddTab("TwoTime")
-local ChanTab  = AimbotTabs:AddTab("Chance")
-local PizzaTab = AimbotTabs:AddTab("Pizza")
-local JaneTab  = AimbotTabs:AddTab("JaneDoe")
+AimbotGroup:AddSlider("Aim_Distance", {
+    Text = "Distance",
+    Default = 50, Min = 5, Max = 200, Rounding = 0, Suffix = " studs",
+    Callback = function(v)
+        if _aimbotSyncing then return end
+        Aimbot_WriteToChar("Distance", v)
+    end,
+})
 
-GuestTab:AddSlider("Guest_Distance", { Text = "Distance", Default = 50, Min = 10, Max = 200, Rounding = 0,
+AimbotGroup:AddSlider("Aim_LockDuration", {
+    Text = "Lock Duration",
+    Default = 1.3, Min = 0.1, Max = 5, Rounding = 1, Suffix = "s",
     Callback = function(v)
-        Settings.AimbotGH_Guest1337_Distance = v
-        GH_Aimbot.AimbotValues.Guest1337.Distance = v
-    end })
-GuestTab:AddSlider("Guest_LockDuration", { Text = "Lock Duration", Default = 1.3, Min = 0.1, Max = 5, Rounding = 1,
-    Callback = function(v)
-        Settings.AimbotGH_Guest1337_LockDuration = v
-        GH_Aimbot.AimbotValues.Guest1337.LockDuration = v
-    end })
-GuestTab:AddSlider("Guest_Prediction", { Text = "Prediction", Default = 0, Min = 0, Max = 10, Rounding = 1,
-    Callback = function(v)
-        Settings.AimbotGH_Guest1337_Prediction = v
-        GH_Aimbot.AimbotValues.Guest1337.Prediction = v
-    end })
+        if _aimbotSyncing then return end
+        Aimbot_WriteToChar("LockDuration", v)
+    end,
+})
 
-ShedTab:AddSlider("Shed_Distance", { Text = "Distance", Default = 29, Min = 5, Max = 100, Rounding = 0,
+AimbotGroup:AddSlider("Aim_Prediction", {
+    Text = "Prediction",
+    Default = 0, Min = 0, Max = 10, Rounding = 1,
     Callback = function(v)
-        Settings.AimbotGH_Shedlekey_Distance = v
-        GH_Aimbot.AimbotValues.Shedlekey.Distance = v
-    end })
-ShedTab:AddSlider("Shed_LockDuration", { Text = "Lock Duration", Default = 1.2, Min = 0.1, Max = 5, Rounding = 1,
-    Callback = function(v)
-        Settings.AimbotGH_Shedlekey_LockDuration = v
-        GH_Aimbot.AimbotValues.Shedlekey.LockDuration = v
-    end })
-ShedTab:AddSlider("Shed_Prediction", { Text = "Prediction", Default = 0, Min = 0, Max = 10, Rounding = 1,
-    Callback = function(v)
-        Settings.AimbotGH_Shedlekey_Prediction = v
-        GH_Aimbot.AimbotValues.Shedlekey.Prediction = v
-    end })
+        if _aimbotSyncing then return end
+        Aimbot_WriteToChar("Prediction", v)
+    end,
+})
 
-TwoTab:AddSlider("Two_Distance", { Text = "Distance", Default = 29, Min = 5, Max = 100, Rounding = 0,
+-- Chance-only extras (always visible but only applied when Chance is selected)
+AimbotGroup:AddToggle("Aim_ChanceFreeze", {
+    Text = "Chance: Freeze character",
+    Default = false,
     Callback = function(v)
-        Settings.AimbotGH_TwoTime_Distance = v
-        GH_Aimbot.AimbotValues.TwoTime.Distance = v
-    end })
-TwoTab:AddSlider("Two_LockDuration", { Text = "Lock Duration", Default = 0.9, Min = 0.1, Max = 5, Rounding = 1,
-    Callback = function(v)
-        Settings.AimbotGH_TwoTime_LockDuration = v
-        GH_Aimbot.AimbotValues.TwoTime.LockDuration = v
-    end })
-TwoTab:AddSlider("Two_Prediction", { Text = "Prediction", Default = 0, Min = 0, Max = 10, Rounding = 1,
-    Callback = function(v)
-        Settings.AimbotGH_TwoTime_Prediction = v
-        GH_Aimbot.AimbotValues.TwoTime.Prediction = v
-    end })
-
-ChanTab:AddToggle("Chan_FreezeChar", { Text = "Freeze character", Default = false,
-    Callback = function(v)
-        Settings.AimbotGH_Chance_FreezeChar = v
+        if _aimbotSyncing then return end
+        if Aimbot_CurrentName() ~= "Chance" then return end
         GH_Aimbot.AimbotValues.Chance.FreezeChar = v
-    end })
-ChanTab:AddSlider("Chan_Delay", { Text = "Delay", Default = 0.3, Min = 0, Max = 2, Rounding = 2, Suffix = "s",
+        Settings.AimbotGH_Chance_FreezeChar = v
+    end,
+})
+
+AimbotGroup:AddSlider("Aim_ChanceDelay", {
+    Text = "Chance: Delay",
+    Default = 0.3, Min = 0, Max = 2, Rounding = 2, Suffix = "s",
     Callback = function(v)
-        Settings.AimbotGH_Chance_Delay = v
+        if _aimbotSyncing then return end
+        if Aimbot_CurrentName() ~= "Chance" then return end
+        Aimbot_WriteToChar("Delay", v)
         GH_Aimbot.AimbotValues.Chance.Delay = v
-    end })
-ChanTab:AddSlider("Chan_LockDuration", { Text = "Lock Duration", Default = 1.5, Min = 0.1, Max = 5, Rounding = 1,
-    Callback = function(v)
-        Settings.AimbotGH_Chance_LockDuration = v
-        GH_Aimbot.AimbotValues.Chance.LockDuration = v
-    end })
-ChanTab:AddSlider("Chan_Prediction", { Text = "Prediction", Default = 3, Min = 0, Max = 10, Rounding = 1,
-    Callback = function(v)
-        Settings.AimbotGH_Chance_Prediction = v
-        GH_Aimbot.AimbotValues.Chance.Prediction = v
-    end })
+        Settings.AimbotGH_Chance_Delay = v
+    end,
+})
 
-PizzaTab:AddSlider("Pizza_Distance", { Text = "Distance", Default = 50, Min = 10, Max = 200, Rounding = 0,
+AimbotGroup:AddDropdown("Aim_PizzaMode", {
+    Text = "Pizza: Target mode",
+    Values = { "Nearest One", "Lowest HP" },
+    Default = 1,
     Callback = function(v)
-        Settings.AimbotGH_Pizza_Distance = v
-        GH_Aimbot.AimbotValues.Pizza.Distance = v
-    end })
-PizzaTab:AddSlider("Pizza_LockDuration", { Text = "Lock Duration", Default = 1.2, Min = 0.1, Max = 5, Rounding = 1,
-    Callback = function(v)
-        Settings.AimbotGH_Pizza_LockDuration = v
-        GH_Aimbot.AimbotValues.Pizza.LockDuration = v
-    end })
-PizzaTab:AddSlider("Pizza_Prediction", { Text = "Prediction", Default = 0, Min = 0, Max = 10, Rounding = 1,
-    Callback = function(v)
-        Settings.AimbotGH_Pizza_Prediction = v
-        GH_Aimbot.AimbotValues.Pizza.Prediction = v
-    end })
-PizzaTab:AddDropdown("Pizza_TargetMode", { Text = "Target Mode",
-    Values = { "Nearest One", "Lowest HP" }, Default = 1,
-    Callback = function(v)
-        Settings.AimbotGH_Pizza_TargetMode = v
+        if _aimbotSyncing then return end
+        if Aimbot_CurrentName() ~= "Pizza" then return end
         GH_Aimbot.AimbotValues.Pizza.TargetMode = v
-    end })
+        Settings.AimbotGH_Pizza_TargetMode = v
+    end,
+})
 
-JaneTab:AddSlider("Jane_Distance", { Text = "Distance", Default = 50, Min = 10, Max = 200, Rounding = 0,
-    Callback = function(v)
-        Settings.AimbotGH_JaneDoe_Distance = v
-        GH_Aimbot.AimbotValues.JaneDoe.Distance = v
-    end })
-JaneTab:AddSlider("Jane_LockDuration", { Text = "Lock Duration", Default = 1.1, Min = 0.1, Max = 5, Rounding = 1,
-    Callback = function(v)
-        Settings.AimbotGH_JaneDoe_LockDuration = v
-        GH_Aimbot.AimbotValues.JaneDoe.LockDuration = v
-    end })
-JaneTab:AddSlider("Jane_Prediction", { Text = "Prediction", Default = 0, Min = 0, Max = 10, Rounding = 1,
-    Callback = function(v)
-        Settings.AimbotGH_JaneDoe_Prediction = v
-        GH_Aimbot.AimbotValues.JaneDoe.Prediction = v
-    end })
+-- Seed selection + slider values on load
+task.defer(function()
+    local name = Aimbot_CurrentName()
+    GH_Aimbot.Selected = { name }
+    Settings.AimbotSelected = { name }
+    GH_ApplySelection()
+    Aimbot_LoadSlidersForChar(name)
+end)
 
 -- Silent Aim
 local SilentGroup = Tabs.Combat:AddGroupbox({ Side = "Right", Name = "Silent Aim", IconName = "locate" })
@@ -2790,74 +2897,83 @@ StamGroup:AddSlider("Stam_RegenDelay", { Text = "Regen Delay", Default = 0.5, Mi
     Callback = function(v) Settings.Stam_RegenDelay = v; Stam_ApplyOnce() end })
 
 --═══════════════════════════════════════════════════════════════════════════
--- UI: FLOATING BUTTONS + WATERMARK
+-- UI: MITTENS FLOATING BUTTON + WATERMARK
 --═══════════════════════════════════════════════════════════════════════════
-local Gui = make("ScreenGui", { Name = "RadiumButtons", ResetOnSpawn = false, DisplayOrder = 1000 })
+local BUTTON_SIZE = 55
+local MITTENS_URL = "https://raw.githubusercontent.com/Noah0020/Mittens/main/IMG_1ab6c918-8399-4190-aa2b-2fb6b9161324.jpg"
+local MITTENS_FILE = "Mittens.jpg"
+local getAsset = getcustomasset or getsynasset
+local mittensOk, mittensAsset = pcall(function()
+    assert(writefile and getAsset, "custom assets not supported")
+    local data = game:HttpGet(MITTENS_URL)
+    assert(#data > 0, "image download was empty")
+    writefile(MITTENS_FILE, data)
+    return getAsset(MITTENS_FILE)
+end)
+if not mittensOk then warn("Mittens image failed: " .. tostring(mittensAsset)) end
+
+local Gui = make("ScreenGui", { Name = "MittensGui", ResetOnSpawn = false, DisplayOrder = 1000 })
 Gui.Parent = (gethui and gethui()) or LP:WaitForChild("PlayerGui")
-local strokes = {}
 
-local function floating(y, icon, onClick)
-    local btn = make("TextButton", {
-        Parent = Gui, Size = UDim2.fromOffset(48, 48),
-        Position = UDim2.new(0, 12, 0.4, y), BackgroundColor3 = Theme.BackgroundColor,
-        Text = icon, TextSize = 24, TextColor3 = Theme.AccentColor, AutoButtonColor = false,
+local btn = make("ImageButton", {
+    Parent = Gui, Name = "Mittens",
+    Size = UDim2.fromOffset(BUTTON_SIZE, BUTTON_SIZE),
+    Position = UDim2.new(0, 12, 0.4, 0),
+    BackgroundColor3 = Theme.BackgroundColor,
+    Image = mittensOk and mittensAsset or "",
+    ScaleType = Enum.ScaleType.Crop,
+    AutoButtonColor = false,
+})
+make("UICorner", { Parent = btn, CornerRadius = UDim.new(1, 0) })
+local stroke = make("UIStroke", { Parent = btn, Thickness = 2, Color = Theme.AccentColor })
+if not mittensOk then
+    make("TextLabel", {
+        Parent = btn, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1,
+        Text = "🐱", TextSize = 28,
     })
-    make("UICorner", { Parent = btn, CornerRadius = UDim.new(1, 0) })
-    table.insert(strokes, make("UIStroke", {
-        Parent = btn, Thickness = 2, Color = Theme.AccentColor,
-        ApplyStrokeMode = Enum.ApplyStrokeMode.Border,
-    }))
-
-    local press, start, origin, moved
-    btn.InputBegan:Connect(function(i)
-        if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-            press, start, origin, moved = i, i.Position, btn.Position, false
-        end
-    end)
-    Library:GiveSignal(UIS.InputChanged:Connect(function(i)
-        if not press then return end
-        local mouse = press.UserInputType == Enum.UserInputType.MouseButton1
-            and i.UserInputType == Enum.UserInputType.MouseMovement
-        if i ~= press and not mouse then return end
-        local d = i.Position - start
-        if d.Magnitude > 8 then moved = true end
-        if moved and not Library.CantDragForced then
-            btn.Position = UDim2.new(origin.X.Scale, origin.X.Offset + d.X, origin.Y.Scale, origin.Y.Offset + d.Y)
-        end
-    end))
-    Library:GiveSignal(UIS.InputEnded:Connect(function(i)
-        if not press then return end
-        if i ~= press and i.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
-        press = nil
-        if not moved then onClick(btn) end
-    end))
 end
 
-floating(0, "☢️", function() Library:Toggle() end)
-floating(58, "🔑", function(btn)
-    Library.CantDragForced = not Library.CantDragForced
-    btn.Text = Library.CantDragForced and "🔒" or "🔑"
-    notify("Radium", Library.CantDragForced and "UI locked in place" or "UI unlocked")
+local press, start, origin, moved
+btn.InputBegan:Connect(function(i)
+    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+        press, start, origin, moved = i, i.Position, btn.Position, false
+    end
 end)
+Library:GiveSignal(UIS.InputChanged:Connect(function(i)
+    if not press then return end
+    local mouse = press.UserInputType == Enum.UserInputType.MouseButton1
+        and i.UserInputType == Enum.UserInputType.MouseMovement
+    if i ~= press and not mouse then return end
+    local d = i.Position - start
+    if d.Magnitude > 8 then moved = true end
+    if moved then
+        btn.Position = UDim2.new(origin.X.Scale, origin.X.Offset + d.X, origin.Y.Scale, origin.Y.Offset + d.Y)
+    end
+end))
+Library:GiveSignal(UIS.InputEnded:Connect(function(i)
+    if not press then return end
+    if i ~= press and i.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
+    press = nil
+    if not moved then Library:Toggle() end
+end))
 
 --═══════════════════════════════════════════════════════════════════════════
 -- WATERMARK + ANIMATION LOOP
 --═══════════════════════════════════════════════════════════════════════════
-local Mark = Library:AddDraggableLabel("Radium UI")
+local Mark = Library:AddDraggableLabel("Mittens Hub")
 local angle, frames, last = 0, 0, os.clock()
 local loop = RunService.RenderStepped:Connect(function(dt)
     frames += 1
-    if Toggles.SpinAvatar.Value then angle += math.rad(Options.SpinSpeed.Value) * dt end
+    if Toggles.SpinAvatar and Toggles.SpinAvatar.Value then
+        angle += math.rad((Options.SpinSpeed and Options.SpinSpeed.Value) or 60) * dt
+    end
     if avatar then avatar:PivotTo(CFrame.Angles(0, angle, 0)) end
 
-    for _, stroke in ipairs(strokes) do
-        stroke.Color = Library.Scheme.AccentColor
-        stroke.Transparency = 0.25 + 0.25 * math.sin(os.clock() * 3)
-    end
+    stroke.Color = Library.Scheme.AccentColor
 
     if os.clock() - last >= 1 then
         local ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())
-        Mark:SetText(("Radium | %d FPS | %d ms"):format(frames, ping))
+        Mark:SetText(("Mittens | %d FPS | %d ms"):format(frames, ping))
         frames, last = 0, os.clock()
     end
 end)
@@ -2933,8 +3049,8 @@ ThemeManager:SetLibrary(Library)
 SaveManager:SetLibrary(Library)
 SaveManager:IgnoreThemeSettings()
 SaveManager:SetIgnoreIndexes({ "MenuKey" })
-ThemeManager:SetFolder("RadiumUI")
-SaveManager:SetFolder("RadiumUI/configs")
+ThemeManager:SetFolder("MittensHub")
+SaveManager:SetFolder("MittensHub/configs")
 SaveManager:BuildConfigSection(Tabs.Settings)
 ThemeManager:ApplyToTab(Tabs.Settings)
 
@@ -2944,5 +3060,5 @@ for k, v in pairs(Theme) do
 end
 Library:UpdateColorsUsingRegistry()
 
-SaveManager:LoadAutoloadConfig()
-notify("Radium UI", "Loaded. Welcome, " .. LP.DisplayName .. "!")
+-- Manual config load only (autoload disabled)
+notify("Mittens Hub", "Loaded. Welcome, " .. LP.DisplayName .. "! Exec #" .. tostring(ExecCount))
