@@ -83,7 +83,7 @@ local Settings = {
     HitboxMultiplier     = 1,
     HitboxDistance       = 3,
     HitboxColor          = Color3.fromRGB(255, 140, 30),
-    HitboxShowOutline    = true,
+    HitboxShowOutline    = false,
     HitboxOutlineTransp  = 0.6,
     -- ── HDT ─────────────────────────────────────────────────────────
     HDT_Enabled          = false,
@@ -574,147 +574,109 @@ local function fireAB_Switch()
     return fireAB_Block()
 end
 
-local function NS_makeHitboxAndCheck(killerModel)
+-- Persistent single box that stays in front of each killer
+ABBox.liveParts = {}      -- killer -> Part
+ABBox.lastFire  = {}      -- killer -> os.clock()
+ABBox.fireCooldown = 0.15
+
+local function ABBox_DestroyAll()
+    for k, p in pairs(ABBox.liveParts) do
+        pcall(function() if p and p.Parent then p:Destroy() end end)
+        ABBox.liveParts[k] = nil
+    end
+end
+
+local function ABBox_EnsurePart(killer)
+    local p = ABBox.liveParts[killer]
+    if p and p.Parent then return p end
+    p = Instance.new("Part")
+    p.Name = "Mittens_AB_FrontBox"
+    p.Anchored = true
+    p.CanCollide = false
+    p.CanTouch = false
+    p.CanQuery = true
+    p.CastShadow = false
+    p.Material = Enum.Material.ForceField
+    p.Parent = Workspace
+    ABBox.liveParts[killer] = p
+    return p
+end
+
+local function ABBox_UpdateFrontBoxes()
     if not Settings.AutoBlockBox then return end
-    if not killerModel or not killerModel.Parent then return end
-    if LP.Character and killerModel == LP.Character then return end
-
-    local killerRoot = killerModel:FindFirstChild("HumanoidRootPart") or killerModel:FindFirstChild("RootPart")
-    if not killerRoot then return end
-
-    local hbCfg = NS_getHitboxCfg(killerModel.Name)
-    local m = Settings.HitboxMultiplier or 1
-    local size = Vector3.new(
-        (hbCfg.width or 6) * m,
-        (hbCfg.height or 6) * m,
-        (hbCfg.length or 9) * m
-    )
-
-    local op = OverlapParams.new()
-    op.FilterType = Enum.RaycastFilterType.Exclude
-    op.FilterDescendantsInstances = {killerModel}
-
-    -- FIX #6 — per-thread generation, not a shared boolean
-    local myGen = ABBox.stopGen
-
-    task.spawn(function()
-        local start = tick()
-        local blockedOnce = false
-        while tick() - start < hbCfg.dura do
-            if ABBox.stopGen ~= myGen then break end
-            if not Settings.AutoBlockBox then break end
-            local ckr = killerModel:FindFirstChild("HumanoidRootPart")
-                or killerModel:FindFirstChild("RootPart")
-            if not ckr then break end
-
-            local distVal = hbCfg.distance or Settings.HitboxDistance or 3
-            local followCFrame = ckr.CFrame * CFrame.new(0, 0, -distVal)
-
-            local hb = Instance.new("Part")
-            hb.Name = "AB_Hitbox"
-            hb.Transparency = Settings.ShowHitboxVisual and (1 - (Settings.HitboxTransparency or 0.5)) or 1
-            hb.CanCollide = false
-            hb.CanTouch   = false
-            hb.CanQuery   = false
-            hb.CastShadow = false
-            hb.Anchored   = true
-            hb.Size       = size
-            hb.Color      = Settings.HitboxColor
-            hb.Material   = Enum.Material.ForceField
-            hb.CFrame     = followCFrame
-            hb.Parent     = Workspace
-            Debris:AddItem(hb, hbCfg.life)
-
-            if Settings.ShowHitboxVisual and Settings.HitboxShowOutline then
-                local sb = Instance.new("SelectionBox")
-                sb.Adornee        = hb
-                sb.Color3         = Settings.HitboxColor
-                sb.LineThickness  = 0.04
-                sb.Transparency   = Settings.HitboxOutlineTransp or 0.6
-                sb.Visible        = true
-                sb.Parent         = hb
-            end
-
-            local found = false
-            local myChar = LP.Character
-            local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
-            -- Primary: parts overlap
-            for _, part in ipairs(Workspace:GetPartsInPart(hb, op)) do
-                local model = part:FindFirstAncestorOfClass("Model") or part.Parent
-                if model and Players:GetPlayerFromCharacter(model) == LP then
-                    found = true; break
-                end
-                local hum = part.Parent and part.Parent:FindFirstChildOfClass("Humanoid")
-                if hum and hum.Health > 0 and Players:GetPlayerFromCharacter(hum.Parent) == LP then
-                    found = true; break
-                end
-            end
-            -- Fallback: HRP inside box AABB (more reliable if query misses accessories)
-            if not found and myRoot then
-                local rel = hb.CFrame:PointToObjectSpace(myRoot.Position)
-                local half = hb.Size * 0.5
-                if math.abs(rel.X) <= half.X and math.abs(rel.Y) <= half.Y and math.abs(rel.Z) <= half.Z then
-                    found = true
-                end
-            end
-
-            if found and not blockedOnce then
-                blockedOnce = true
-                fireAB_Switch()
-                fireAB_Switch()
-                fireAB_Switch()
-                local spamEnd = tick() + 0.05
-                while tick() < spamEnd do
-                    fireAB_Switch()
-                    task.wait(0.001)
-                end
-            end
-
-            RunService.Heartbeat:Wait()
-        end
-    end)
-end
-
--- Name-filtered path + box path entry
-function createBlockBox(killer)
-    if not killer then return end
-    if Settings.AutoBlockBox then
-        NS_makeHitboxAndCheck(killer)
-    else
-        fireAB_Switch()
-        fireAB_Switch()
-    end
-end
-
--- FIX #10 — prunes dead killer entries every heartbeat
-local function checkKillerAttack()
-    local killers = Workspace:FindFirstChild("Players")
+    local killersFolder = Workspace:FindFirstChild("Players")
         and Workspace.Players:FindFirstChild("Killers")
-    if not killers then return end
-
-    for k in pairs(ABBox.attrStates) do
-        if not k.Parent then ABBox.attrStates[k] = nil end
+    if not killersFolder then
+        ABBox_DestroyAll()
+        return
     end
 
-    for _, killer in ipairs(killers:GetChildren()) do
-        if killer:IsA("Model") then
-            local curAbility  = killer:GetAttribute("AbilityLastUsed") or 0
-            local curAbilities= killer:GetAttribute("AbilitiesUsed") or 0
-            local st = ABBox.attrStates[killer]
-            if not st then
-                ABBox.attrStates[killer] = { lastAbility = curAbility, lastUsed = curAbilities, locked = false }
-            else
-                local abilityInc = curAbility > st.lastAbility
-                local usedInc    = curAbilities > st.lastUsed
-                if usedInc then st.locked = true end
-                if abilityInc then
-                    if st.locked then st.locked = false
-                    else NS_makeHitboxAndCheck(killer) end
+    local alive = {}
+    local myRoot = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    local m = Settings.HitboxMultiplier or 1
+    local distVal = Settings.HitboxDistance or 3
+
+    for _, killer in ipairs(killersFolder:GetChildren()) do
+        if killer:IsA("Model") and killer ~= LP.Character then
+            local ckr = killer:FindFirstChild("HumanoidRootPart") or killer:FindFirstChild("RootPart")
+            if ckr then
+                alive[killer] = true
+                local hbCfg = NS_getHitboxCfg(killer.Name)
+                local size = Vector3.new(
+                    (hbCfg.width or 6) * m,
+                    (hbCfg.height or 6) * m,
+                    (hbCfg.length or 9) * m
+                )
+                local d = hbCfg.distance or distVal
+                -- In front of the killer (along LookVector)
+                local followCFrame = ckr.CFrame * CFrame.new(0, 0, -d)
+
+                local hb = ABBox_EnsurePart(killer)
+                hb.Size = size
+                hb.CFrame = followCFrame
+                hb.Color = Settings.HitboxColor or Color3.fromRGB(255, 140, 30)
+                if Settings.ShowHitboxVisual then
+                    hb.Transparency = 1 - (Settings.HitboxTransparency or 0.5)
+                else
+                    hb.Transparency = 1
                 end
-                st.lastAbility = curAbility
-                st.lastUsed    = curAbilities
+
+                -- Inside check (HRP in box)
+                local found = false
+                if myRoot then
+                    local rel = hb.CFrame:PointToObjectSpace(myRoot.Position)
+                    local half = size * 0.5
+                    if math.abs(rel.X) <= half.X and math.abs(rel.Y) <= half.Y and math.abs(rel.Z) <= half.Z then
+                        found = true
+                    end
+                end
+                if found then
+                    local now = os.clock()
+                    local last = ABBox.lastFire[killer] or 0
+                    if now - last >= ABBox.fireCooldown then
+                        ABBox.lastFire[killer] = now
+                        fireAB_Switch()
+                        fireAB_Switch()
+                    end
+                end
             end
         end
+    end
+
+    for k, p in pairs(ABBox.liveParts) do
+        if not alive[k] then
+            pcall(function() if p and p.Parent then p:Destroy() end end)
+            ABBox.liveParts[k] = nil
+            ABBox.lastFire[k] = nil
+        end
+    end
+end
+
+function createBlockBox(killer)
+    -- Name-filtered detect still fires block; box path is continuous via Heartbeat
+    if not Settings.AutoBlockBox then
+        fireAB_Switch()
+        fireAB_Switch()
     end
 end
 
@@ -723,13 +685,14 @@ local function startABBoxLoop()
     if ABBox_conn then return end
     ABBox_conn = RunService.Heartbeat:Connect(function()
         if not Settings.AutoBlockBox then return end
-        pcall(checkKillerAttack)
+        pcall(ABBox_UpdateFrontBoxes)
     end)
 end
 local function stopABBoxLoop()
     if ABBox_conn then pcall(function() ABBox_conn:Disconnect() end); ABBox_conn = nil end
-    ABBox.attrStates = {}
     ABBox.stopGen = ABBox.stopGen + 1
+    ABBox_DestroyAll()
+    ABBox.lastFire = {}
 end
 
 --═ HDT (working) ═══════════════════════════════════════════════════════════
@@ -829,8 +792,9 @@ function HDT_Dash(km)
 end
 
 function HDT_OnAnim(track)
-    if not HDT.enabled or HDT.debounce or KillerState.isKiller then return end
-    if HDT.requireDamage ~= false and (tick() - (HDT.lastDamage or 0)) > 1.25 then return end
+    if not HDT.enabled or HDT.debounce then return end
+    -- Optional: only dash after recent damage
+    if HDT.requireDamage == true and (tick() - (HDT.lastDamage or 0)) > 1.25 then return end
     local id
     pcall(function()
         id = tostring(track.Animation and track.Animation.AnimationId or ""):match("%d+")
@@ -850,18 +814,24 @@ end
 function HDT_TryAttach()
     local c = LP.Character
     if not c then return end
-    local h = c:FindFirstChildOfClass("Humanoid")
+    local h = c:FindFirstChildOfClass("Humanoid") or c:WaitForChild("Humanoid", 3)
     if not h then return end
     local an = h:FindFirstChildOfClass("Animator")
+    if not an then
+        -- Animator can appear slightly later
+        an = h:WaitForChild("Animator", 2)
+    end
     if not an then return end
     if HDT_CA == an and HDT_WC and HDT_WC.Connected then return end
     if HDT_WC then pcall(function() HDT_WC:Disconnect() end); HDT_WC = nil end
     HDT_CA = an
-    HDT_WC = an.AnimationPlayed:Connect(function(track) pcall(HDT_OnAnim, track) end)
+    HDT_WC = an.AnimationPlayed:Connect(function(track)
+        pcall(HDT_OnAnim, track)
+    end)
 end
 
 function HDT_StartWatcher()
-    if not HDT.enabled then return end
+    HDT.enabled = true
     HDT_TryAttach()
     if not HDT_CH then
         HDT_CH = LP.CharacterAdded:Connect(function()
@@ -871,15 +841,14 @@ function HDT_StartWatcher()
             if HDT.enabled then HDT_TryAttach() end
         end)
     end
-    if not HDT_RT then
-        HDT_RT = task.spawn(function()
-            while HDT.enabled do
-                if not HDT_WC or not HDT_WC.Connected then HDT_TryAttach() end
-                task.wait(0.5)
-            end
-            HDT_RT = nil
-        end)
-    end
+    if HDT_RT then pcall(task.cancel, HDT_RT); HDT_RT = nil end
+    HDT_RT = task.spawn(function()
+        while HDT.enabled do
+            if not HDT_WC or not HDT_WC.Connected then HDT_TryAttach() end
+            task.wait(0.35)
+        end
+        HDT_RT = nil
+    end)
 end
 
 function HDT_StopWatcher()
@@ -2331,70 +2300,9 @@ local function Stam_SetInfinite(v)
 end
 
 --═══════════════════════════════════════════════════════════════════════════
--- UI: HOME TAB — info
+-- UI: HOME — spinning avatar only
 --═══════════════════════════════════════════════════════════════════════════
-local HomeInfo = Tabs.Home:AddGroupbox({ Side = "Left", Name = "Session", IconName = "info" })
-HomeInfo:AddLabel("Player: " .. tostring(LP.DisplayName))
-HomeInfo:AddLabel("UserId: " .. tostring(LP.UserId))
-HomeInfo:AddLabel("Executions: " .. tostring(ExecCount))
-local TimeLabel = HomeInfo:AddLabel("Time in UI: 0s")
-task.spawn(function()
-    while not _G._ShuttingDown do
-        local sec = math.floor(os.clock() - SessionStart)
-        local m = math.floor(sec / 60)
-        local s = sec % 60
-        pcall(function()
-            if TimeLabel and TimeLabel.SetText then
-                TimeLabel:SetText(string.format("Time in UI: %dm %ds", m, s))
-            elseif TimeLabel and TimeLabel.SetValue then
-                TimeLabel:SetValue(string.format("Time in UI: %dm %ds", m, s))
-            end
-        end)
-        task.wait(1)
-    end
-end)
-
-local HomeLookup = Tabs.Home:AddGroupbox({ Side = "Right", Name = "Player Lookup", IconName = "search" })
-HomeLookup:AddInput("LookupName", {
-    Text = "Username or UserId",
-    Default = "",
-    Placeholder = "Enter name or id",
-    Finished = true,
-    Callback = function() end,
-})
-local LookupResult = HomeLookup:AddLabel("Result: —")
-HomeLookup:AddButton({
-    Text = "Get UserId",
-    Func = function()
-        local q = Options.LookupName and Options.LookupName.Value or ""
-        q = tostring(q):gsub("^%s+", ""):gsub("%s+$", "")
-        if q == "" then
-            pcall(function() LookupResult:SetText("Result: empty query") end)
-            return
-        end
-        local asNum = tonumber(q)
-        if asNum then
-            local ok, name = pcall(function() return Players:GetNameFromUserIdAsync(asNum) end)
-            if ok and name then
-                pcall(function() LookupResult:SetText("Result: " .. name .. " (" .. asNum .. ")") end)
-            else
-                pcall(function() LookupResult:SetText("Result: invalid UserId") end)
-            end
-            return
-        end
-        local ok, uid = pcall(function() return Players:GetUserIdFromNameAsync(q) end)
-        if ok and uid then
-            pcall(function() LookupResult:SetText("Result: " .. q .. " → " .. tostring(uid)) end)
-        else
-            pcall(function() LookupResult:SetText("Result: user not found") end)
-        end
-    end,
-})
-
---═══════════════════════════════════════════════════════════════════════════
--- UI: SPINNING AVATAR (Main, left)
---═══════════════════════════════════════════════════════════════════════════
-local AvatarBox = Tabs.Main:AddGroupbox({ Side = "Left", Name = LP.DisplayName, IconName = "user" })
+local AvatarBox = Tabs.Home:AddGroupbox({ Side = "Left", Name = LP.DisplayName, IconName = "user" })
 local View = make("ViewportFrame", {
     Size = UDim2.fromScale(1, 1), ZIndex = 5,
     BackgroundColor3 = Theme.MainColor, BorderSizePixel = 0,
@@ -2450,8 +2358,8 @@ ABGroup:AddToggle("AutoBlock", {
 })
 
 ABGroup:AddToggle("AutoBlockBox", {
-    Text = "Box Facing Check Auto Block",
-    Tooltip = "Creates a hitbox behind the killer. If you are inside → block fires.",
+    Text = "Front Box Auto Block",
+    Tooltip = "One box stays in front of each killer. Stand inside to block.",
     Default = false,
     Callback = function(v)
         Settings.AutoBlockBox = v
@@ -2461,18 +2369,12 @@ ABGroup:AddToggle("AutoBlockBox", {
 
 ABGroup:AddToggle("ShowHitboxVisual", {
     Text = "Show Hitbox",
-    Default = true,
+    Default = false,
     Callback = function(v) Settings.ShowHitboxVisual = v end,
 }):AddColorPicker("HitboxColor", {
     Default = Color3.fromRGB(255, 140, 30),
     Title = "Hitbox colour",
     Callback = function(c) Settings.HitboxColor = c end,
-})
-
-ABGroup:AddToggle("HitboxShowOutline", {
-    Text = "Show Outline",
-    Default = true,
-    Callback = function(v) Settings.HitboxShowOutline = v end,
 })
 
 ABGroup:AddSlider("HitboxMultiplier", {
@@ -2808,10 +2710,7 @@ ESPGroup:AddToggle("EspGear", { Text = "Gears", Default = false,
 ESPGroup:AddDivider()
 
 local ESPOptions = Tabs.ESP:AddGroupbox({ Side = "Right", Name = "ESP Style", IconName = "palette" })
-ESPOptions:AddToggle("EspOutlineOnly", { Text = "Outline only", Default = false,
-    Callback = function(v) ESP_CFG.OutlineOnly = v end })
-ESPOptions:AddToggle("EspNoOutline", { Text = "No outline", Default = false,
-    Callback = function(v) ESP_CFG.NoOutline = v end })
+-- outline options removed
 
 --═══════════════════════════════════════════════════════════════════════════
 -- UI: UTILITY TAB — Generator Solver, Vee, Stamina
@@ -3060,5 +2959,36 @@ for k, v in pairs(Theme) do
 end
 Library:UpdateColorsUsingRegistry()
 
--- Manual config load only (autoload disabled)
-notify("Mittens Hub", "Loaded. Welcome, " .. LP.DisplayName .. "! Exec #" .. tostring(ExecCount))
+-- Never auto-enable features — everything starts OFF (no remembered state)
+task.defer(function()
+    Settings.AutoBlock = false
+    Settings.AutoBlockBox = false
+    Settings.ShowHitboxVisual = false
+    Settings.GlobalAimbotEnabled = false
+    Settings.SilentCrystal = false
+    Settings.SilentDusk = false
+    Settings.BS_Enabled = false
+    Settings.EspGen = false
+    Settings.EspKiller = false
+    Settings.EspSurv = false
+    Settings.EspItem = false
+    Settings.EspGear = false
+    Settings.GS_Enabled = false
+    Settings.Vee_AutoTrick = false
+    Settings.Stam_Infinite = false
+    Settings.HDT_Enabled = false
+    _G.AutoBlockEnabled = false
+    HDT.enabled = false
+    pcall(stopABBoxLoop)
+    pcall(HDT_StopWatcher)
+    pcall(GH_Stop)
+    pcall(function()
+        for name, t in pairs(Toggles) do
+            if name ~= "SpinAvatar" and name ~= "Keybinds" then
+                pcall(function() t:SetValue(false) end)
+            end
+        end
+    end)
+end)
+
+notify("Mittens Hub", "Loaded. All features off. Welcome, " .. LP.DisplayName .. "!")
