@@ -1,6 +1,6 @@
 local repo = "https://raw.githubusercontent.com/deividcomsono/Obsidian/main/"
 local Library = loadstring(game:HttpGet(repo .. "Library.lua"))()
-local ThemeManager = loadstring(game:HttpGet(repo .. "addons/ThemeManager.lua"))()
+ ThemeManager = loadstring(game:HttpGet(repo .. "addons/ThemeManager.lua"))()
 local SaveManager = loadstring(game:HttpGet(repo .. "addons/SaveManager.lua"))()
 local Options, Toggles = Library.Options, Library.Toggles
 
@@ -35,9 +35,10 @@ local Window = Library:CreateWindow({
 })
 
 local Tabs = {
-    Main     = Window:AddTab("Main", "house"),
-    Combat   = Window:AddTab("Combat", "crosshair"),
     ESP      = Window:AddTab("ESP", "eye"),
+    AutoBlock= Window:AddTab("Auto Block", "shield"),
+    Combat   = Window:AddTab("Combat", "crosshair"),
+    Main     = Window:AddTab("Main", "house"),
     Utility  = Window:AddTab("Utility", "wrench"),
     Settings = Window:AddTab("Settings", "settings"),
 }
@@ -471,8 +472,39 @@ end
 local ABBox = {
     attrStates    = {},
     stopGen       = 0,
-    remoteEvent   = nil,     -- game-specific, will be found if possible
+    remoteEvent   = nil,
 }
+
+-- Resolve the game RemoteEvent used for abilities (was never set — block never fired)
+local function resolveABRemote()
+    if ABBox.remoteEvent and ABBox.remoteEvent.Parent then return ABBox.remoteEvent end
+    local ok, re = pcall(function()
+        local mods = ReplicatedStorage:FindFirstChild("Modules") or ReplicatedStorage:WaitForChild("Modules", 5)
+        if not mods then return nil end
+        local net = mods:FindFirstChild("Network") or mods:WaitForChild("Network", 5)
+        if not net then return nil end
+        local net2 = net:FindFirstChild("Network") or net
+        local ev = net2:FindFirstChild("RemoteEvent") or net2:FindFirstChild("Remote") or net2:FindFirstChild("RE")
+        if ev and ev:IsA("RemoteEvent") then return ev end
+        for _, d in ipairs(mods:GetDescendants()) do
+            if d:IsA("RemoteEvent") and (d.Name == "RemoteEvent" or d.Name == "Remote" or d.Name == "RE") then
+                return d
+            end
+        end
+        return nil
+    end)
+    if ok and re then
+        ABBox.remoteEvent = re
+        return re
+    end
+    return nil
+end
+task.spawn(function()
+    for _ = 1, 40 do
+        if resolveABRemote() then break end
+        task.wait(0.5)
+    end
+end)
 
 local NS_KILLER_HITBOX = {
     ["CoolKid"]   = { dura = 0.05, life = 0.05, width = 5, length = 7, height = 6 },
@@ -496,16 +528,26 @@ local function NS_getHitboxCfg(killerName)
 end
 
 local function fireAB_Block()
-    if not ABBox.remoteEvent then return false end
-    pcall(function()
-        ABBox.remoteEvent:FireServer(unpack({"UseActorAbility", {buffer.fromstring("\003\005\000\000\000Block")}}))
+    local re = resolveABRemote()
+    if not re then
+        warn("[Radium AB] No RemoteEvent — cannot fire Block")
+        return false
+    end
+    local ok, err = pcall(function()
+        re:FireServer("UseActorAbility", { buffer.fromstring("\003\005\000\000\000Block") })
     end)
+    if not ok then
+        pcall(function()
+            re:FireServer(unpack({ "UseActorAbility", { buffer.fromstring("\003\005\000\000\000Block") } }))
+        end)
+    end
     return true
 end
 local function fireAB_Clone()
-    if not ABBox.remoteEvent then return false end
+    local re = resolveABRemote()
+    if not re then return false end
     pcall(function()
-        ABBox.remoteEvent:FireServer(unpack({"UseActorAbility", {buffer.fromstring("\003\005\000\000\000Clone")}}))
+        re:FireServer("UseActorAbility", { buffer.fromstring("\003\005\000\000\000Clone") })
     end)
     return true
 end
@@ -576,10 +618,25 @@ local function NS_makeHitboxAndCheck(killerModel)
             end
 
             local found = false
+            local myChar = LP.Character
+            local myRoot = myChar and myChar:FindFirstChild("HumanoidRootPart")
+            -- Primary: parts overlap
             for _, part in ipairs(Workspace:GetPartsInPart(hb, op)) do
+                local model = part:FindFirstAncestorOfClass("Model") or part.Parent
+                if model and Players:GetPlayerFromCharacter(model) == LP then
+                    found = true; break
+                end
                 local hum = part.Parent and part.Parent:FindFirstChildOfClass("Humanoid")
                 if hum and hum.Health > 0 and Players:GetPlayerFromCharacter(hum.Parent) == LP then
                     found = true; break
+                end
+            end
+            -- Fallback: HRP inside box AABB (more reliable if query misses accessories)
+            if not found and myRoot then
+                local rel = hb.CFrame:PointToObjectSpace(myRoot.Position)
+                local half = hb.Size * 0.5
+                if math.abs(rel.X) <= half.X and math.abs(rel.Y) <= half.Y and math.abs(rel.Z) <= half.Z then
+                    found = true
                 end
             end
 
@@ -598,6 +655,17 @@ local function NS_makeHitboxAndCheck(killerModel)
             RunService.Heartbeat:Wait()
         end
     end)
+end
+
+-- Name-filtered path + box path entry
+function createBlockBox(killer)
+    if not killer then return end
+    if Settings.AutoBlockBox then
+        NS_makeHitboxAndCheck(killer)
+    else
+        fireAB_Switch()
+        fireAB_Switch()
+    end
 end
 
 -- FIX #10 — prunes dead killer entries every heartbeat
@@ -2266,9 +2334,9 @@ AvatarBox:AddSlider("SpinSpeed", { Text = "Spin speed", Default = 60, Min = -360
 AvatarBox:AddButton({ Text = "Refresh avatar", Func = function() task.spawn(loadAvatar, LP.Character) end })
 
 --═══════════════════════════════════════════════════════════════════════════
--- UI: MAIN TAB (right side) — Auto Block + HDT
+-- UI: AUTO BLOCK TAB
 --═══════════════════════════════════════════════════════════════════════════
-local ABGroup = Tabs.Main:AddGroupbox({ Side = "Right", Name = "Auto Block", IconName = "shield" })
+local ABGroup = Tabs.AutoBlock:AddGroupbox({ Side = "Left", Name = "Auto Block", IconName = "shield" })
 
 ABGroup:AddToggle("AutoBlock", {
     Text = "Name-Filtered Auto Block",
@@ -2278,9 +2346,7 @@ ABGroup:AddToggle("AutoBlock", {
         Settings.AutoBlock = v
         _G.AutoBlockEnabled = v
     end,
-}):AddColorPicker("ABColor", { Default = Color3.fromRGB(57, 255, 120), Title = "Glow colour" })
-
-ABGroup:AddDivider()
+})
 
 ABGroup:AddToggle("AutoBlockBox", {
     Text = "Box Facing Check Auto Block",
@@ -2294,12 +2360,18 @@ ABGroup:AddToggle("AutoBlockBox", {
 
 ABGroup:AddToggle("ShowHitboxVisual", {
     Text = "Show Hitbox",
-    Default = false,
+    Default = true,
     Callback = function(v) Settings.ShowHitboxVisual = v end,
 }):AddColorPicker("HitboxColor", {
     Default = Color3.fromRGB(57, 255, 120),
     Title = "Hitbox colour",
     Callback = function(c) Settings.HitboxColor = c end,
+})
+
+ABGroup:AddToggle("HitboxShowOutline", {
+    Text = "Show Outline",
+    Default = true,
+    Callback = function(v) Settings.HitboxShowOutline = v end,
 })
 
 ABGroup:AddSlider("HitboxMultiplier", {
@@ -2324,9 +2396,18 @@ ABGroup:AddSlider("HitboxTransparency", {
     Callback = function(v) Settings.HitboxTransparency = v end,
 })
 
-ABGroup:AddDivider()
+ABGroup:AddButton({
+    Text = "Test Fire Block",
+    Func = function()
+        local ok = fireAB_Switch()
+        notify("Radium", ok and "Block remote fired" or "No RemoteEvent found")
+    end,
+})
 
-ABGroup:AddToggle("HDT_Enabled", {
+-- HDT stays on Main
+local HDTGroup = Tabs.Main:AddGroupbox({ Side = "Right", Name = "HDT", IconName = "zap" })
+
+HDTGroup:AddToggle("HDT_Enabled", {
     Text = "HDT (Dash to Killer)",
     Tooltip = "Dashes to the killer when a specific animation plays (only outside damage window)",
     Default = false,
@@ -2336,19 +2417,19 @@ ABGroup:AddToggle("HDT_Enabled", {
     end,
 })
 
-ABGroup:AddSlider("HDT_Speed", {
+HDTGroup:AddSlider("HDT_Speed", {
     Text = "HDT Speed",
     Default = 40, Min = 10, Max = 100, Rounding = 0,
     Callback = function(v) HDT.speed = v; Settings.HDT_Speed = v end,
 })
 
-ABGroup:AddSlider("HDT_Delay", {
+HDTGroup:AddSlider("HDT_Delay", {
     Text = "HDT Delay",
     Default = 0.05, Min = 0, Max = 1, Rounding = 2, Suffix = "s",
     Callback = function(v) HDT.delay = v; Settings.HDT_Delay = v end,
 })
 
-ABGroup:AddSlider("HDT_Duration", {
+HDTGroup:AddSlider("HDT_Duration", {
     Text = "HDT Duration",
     Default = 0.6, Min = 0.1, Max = 2, Rounding = 2, Suffix = "s",
     Callback = function(v) HDT.duration = v; Settings.HDT_Duration = v end,
@@ -2379,16 +2460,22 @@ AimbotGroup:AddDropdown("GlobalAimbotMode", {
 })
 
 AimbotGroup:AddDropdown("AimbotSelected", {
-    Text = "Selected characters",
-    Multi = true,
+    Text = "Character (pick one)",
+    Multi = false,
     Values = { "Guest1337", "Shedlekey", "TwoTime", "Chance", "Pizza", "JaneDoe" },
-    Default = {},
+    Default = 1,
     Callback = function(v)
-        local out = {}
-        for name in pairs(v) do out[#out+1] = name end
-        GH_Aimbot.Selected = out
-        Settings.AimbotSelected = out
+        local name = type(v) == "table" and (v[1] or next(v)) or v
+        if type(name) ~= "string" or name == "" then return end
+        GH_Aimbot.Selected = { name }
+        Settings.AimbotSelected = { name }
         GH_ApplySelection()
+        -- Show only the selected character's settings tab
+        pcall(function()
+            if AimbotTabs and AimbotTabs.SetActiveTab then
+                AimbotTabs:SetActiveTab(name)
+            end
+        end)
     end,
 })
 
