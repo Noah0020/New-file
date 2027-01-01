@@ -1,68 +1,62 @@
-local repo = "https://raw.githubusercontent.com/deividcomsono/Obsidian/main/"
-local Library = loadstring(game:HttpGet(repo .. "Library.lua"))()
- ThemeManager = loadstring(game:HttpGet(repo .. "addons/ThemeManager.lua"))()
-local SaveManager = loadstring(game:HttpGet(repo .. "addons/SaveManager.lua"))()
-local Options, Toggles = Library.Options, Library.Toggles
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UIS = game:GetService("UserInputService")
+local Stats = game:GetService("Stats")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+local Debris = game:GetService("Debris")
+local LP = Players.LocalPlayer
 
-local Players          = game:GetService("Players")
-local RunService       = game:GetService("RunService")
-local Stats            = game:GetService("Stats")
-local ReplicatedStorage= game:GetService("ReplicatedStorage")
-local Workspace        = game:GetService("Workspace")
-local UIS              = game:GetService("UserInputService")
-local Debris           = game:GetService("Debris")
-local LP               = Players.LocalPlayer
+local env = (getgenv and getgenv()) or _G
+if env.MittensCleanup then pcall(env.MittensCleanup) end
+local places = { LP:FindFirstChildOfClass("PlayerGui") }
+pcall(function() table.insert(places, game:GetService("CoreGui")) end)
+pcall(function() table.insert(places, gethui()) end)
+for _, place in pairs(places) do
+    pcall(function()
+        for _, gui in ipairs(place:GetChildren()) do
+            if gui:IsA("ScreenGui") then
+                local old = gui.Name == "MittensGui" or gui.Name == "MittensButtons" or gui.Name == "RadiumButtons"
+                for _, d in ipairs(gui:GetDescendants()) do
+                    if d:IsA("TextLabel") and (d.Text == "Mittens Hub" or tostring(d.Text):find("Radium")) then old = true end
+                end
+                if old then gui:Destroy() end
+            end
+        end
+    end)
+end
 
-local Theme = {
-    BackgroundColor = Color3.fromRGB(15, 10, 6),
-    MainColor = Color3.fromRGB(27, 18, 11),
-    AccentColor = Color3.fromRGB(255, 140, 30),
-    OutlineColor = Color3.fromRGB(68, 44, 22),
-    FontColor = Color3.fromRGB(255, 241, 228),
-}
-for k, v in pairs(Theme) do Library.Scheme[k] = v end
+local ORANGE = Color3.fromRGB(255, 130, 20)
+local source = game:HttpGet("https://github.com/dawid-scripts/Fluent/releases/latest/download/main.lua")
+local patched, swaps = source:gsub("%(%s*96%s*,%s*205%s*,%s*255%s*%)", "(255, 130, 20)")
+if swaps == 0 then warn("Mittens Hub: orange patch not applied") end
+local Fluent = loadstring(patched)()
+local addons = "https://raw.githubusercontent.com/dawid-scripts/Fluent/master/Addons/"
+local SaveManager = loadstring(game:HttpGet(addons .. "SaveManager.lua"))()
+local InterfaceManager = loadstring(game:HttpGet(addons .. "InterfaceManager.lua"))()
+local Options = Fluent.Options
 
-local Window = Library:CreateWindow({
+local Window = Fluent:CreateWindow({
     Title = "Mittens Hub",
-    Footer = "Mittens v1.0 | RightShift to hide",
-    Icon = "cat",
-    Center = true,
-    AutoShow = true,
-    Resizable = true,
-    NotifySide = "Right",
-    ShowCustomCursor = true,
-    ShowMobileButtons = false,
+    SubTitle = "v2.0",
+    TabWidth = 130,
+    Size = UDim2.fromOffset(580, 420),
+    Acrylic = false,
+    Theme = "Dark",
+    MinimizeKey = Enum.KeyCode.RightShift,
 })
 
 local Tabs = {
-    Home     = Window:AddTab("Home", "house"),
-    ESP      = Window:AddTab("ESP", "eye"),
-    AutoBlock= Window:AddTab("Auto Block", "shield"),
-    Combat   = Window:AddTab("Combat", "crosshair"),
-    Main     = Window:AddTab("Main", "user"),
-    Utility  = Window:AddTab("Utility", "wrench"),
-    Settings = Window:AddTab("Settings", "settings"),
+    Home = Window:AddTab({ Title = "Home", Icon = "home" }),
+    AutoBlock = Window:AddTab({ Title = "Auto Block", Icon = "shield" }),
+    Combat = Window:AddTab({ Title = "Combat", Icon = "crosshair" }),
+    ESP = Window:AddTab({ Title = "ESP", Icon = "eye" }),
+    Utility = Window:AddTab({ Title = "Utility", Icon = "wrench" }),
+    Settings = Window:AddTab({ Title = "Settings", Icon = "settings" }),
 }
 
--- Session / execute stats (persisted when writefile available)
-local SessionStart = os.clock()
-local ExecCount = 1
-pcall(function()
-    local path = "MittensHub/exec_count.txt"
-    if isfile and isfile(path) then
-        local n = tonumber(readfile(path))
-        if n then ExecCount = n + 1 end
-    end
-    if writefile then
-        if not isfolder or not isfolder("MittensHub") then
-            pcall(function() if makefolder then makefolder("MittensHub") end end)
-        end
-        writefile(path, tostring(ExecCount))
-    end
-end)
-
-local function notify(title, text)
-    Library:Notify({ Title = title, Description = text, Time = 4 })
+local function notify(text, sub)
+    Fluent:Notify({ Title = "Mittens Hub", Content = text, SubContent = sub or "", Duration = 4 })
 end
 
 local function make(class, props)
@@ -71,9 +65,90 @@ local function make(class, props)
     return obj
 end
 
---═══════════════════════════════════════════════════════════════════════════
--- GLOBAL SETTINGS (single source of truth — UI writes, features read)
---═══════════════════════════════════════════════════════════════════════════
+_G._ShuttingDown = false
+local SessionStart = os.clock()
+local ExecCount = 1
+pcall(function()
+    local path = "MittensHubFluent/exec_count.txt"
+    if isfile and isfile(path) then
+        local n = tonumber(readfile(path))
+        if n then ExecCount = n + 1 end
+    end
+    if writefile then
+        pcall(function() if makefolder then makefolder("MittensHubFluent") end end)
+        writefile(path, tostring(ExecCount))
+    end
+end)
+
+local conns = {}
+local function easySlider(parent, id, config)
+    local slider = parent:AddSlider(id, config)
+    task.defer(function()
+        for _, dot in ipairs(Fluent.GUI:GetDescendants()) do
+            local rail = dot.Parent
+            if dot:IsA("ImageLabel") and rail and rail.Size == UDim2.new(1, -14, 1, 0) and not dot:GetAttribute("Easy") then
+                dot:SetAttribute("Easy", true)
+                local bar = rail.Parent
+                if not bar then return end
+                bar.Size = UDim2.new(1, 0, 0, 10)
+                local limit = bar:FindFirstChildOfClass("UISizeConstraint")
+                if limit then limit.MaxSize = Vector2.new(180, math.huge) end
+                dot.ImageTransparency = 1
+                local function round(obj)
+                    local c = Instance.new("UICorner")
+                    c.CornerRadius, c.Parent = UDim.new(1, 0), obj
+                end
+                local function circle(parent, size, color)
+                    local f = Instance.new("Frame")
+                    f.AnchorPoint, f.Position = Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5)
+                    f.Size, f.BackgroundColor3, f.BorderSizePixel = UDim2.fromOffset(size, size), color, 0
+                    f.ZIndex, f.Parent = 5, parent
+                    round(f)
+                    return f
+                end
+                local knob = circle(dot, 24, Color3.fromRGB(255, 248, 240))
+                circle(knob, 10, ORANGE).ZIndex = 6
+                local ring = Instance.new("UIStroke")
+                ring:SetAttribute("Keep", true)
+                ring.Color, ring.Thickness, ring.Parent = ORANGE, 3, knob
+                local hit = Instance.new("TextButton")
+                hit.BackgroundTransparency, hit.Text, hit.ZIndex = 1, "", 10
+                hit.AnchorPoint, hit.Position = Vector2.new(0.5, 0.5), UDim2.fromScale(0.5, 0.5)
+                hit.Size, hit.Parent = UDim2.new(1, 24, 0, 44), bar
+                local press, page
+                local function move(x)
+                    local scale = math.clamp((x - rail.AbsolutePosition.X) / math.max(rail.AbsoluteSize.X, 1), 0, 1)
+                    slider:SetValue(config.Min + (config.Max - config.Min) * scale)
+                end
+                hit.InputBegan:Connect(function(i)
+                    if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
+                        press, page = i, bar:FindFirstAncestorWhichIsA("ScrollingFrame")
+                        if page then page.ScrollingEnabled = false end
+                        knob.Size = UDim2.fromOffset(30, 30)
+                        move(i.Position.X)
+                    end
+                end)
+                table.insert(conns, UIS.InputChanged:Connect(function(i)
+                    if press and (i == press or (press.UserInputType == Enum.UserInputType.MouseButton1
+                        and i.UserInputType == Enum.UserInputType.MouseMovement)) then
+                        move(i.Position.X)
+                    end
+                end))
+                table.insert(conns, UIS.InputEnded:Connect(function(i)
+                    if press and (i == press or i.UserInputType == Enum.UserInputType.MouseButton1) then
+                        press = nil
+                        knob.Size = UDim2.fromOffset(24, 24)
+                        if page then page.ScrollingEnabled = true end
+                    end
+                end))
+                break
+            end
+        end
+    end)
+    return slider
+end
+
+
 local Settings = {
     -- ── Auto Block (name-filtered) ──────────────────────────────────
     AutoBlock            = false,
@@ -574,109 +649,133 @@ local function fireAB_Switch()
     return fireAB_Block()
 end
 
--- Persistent single box that stays in front of each killer
-ABBox.liveParts = {}      -- killer -> Part
-ABBox.lastFire  = {}      -- killer -> os.clock()
-ABBox.fireCooldown = 0.15
+-- Attack-only box: appears in FRONT of killer only when an attack is detected
+ABBox.attrStates = ABBox.attrStates or {}
+ABBox.lastFire = {}
+ABBox.fireCooldown = 0.12
 
-local function ABBox_DestroyAll()
-    for k, p in pairs(ABBox.liveParts) do
-        pcall(function() if p and p.Parent then p:Destroy() end end)
-        ABBox.liveParts[k] = nil
-    end
-end
-
-local function ABBox_EnsurePart(killer)
-    local p = ABBox.liveParts[killer]
-    if p and p.Parent then return p end
-    p = Instance.new("Part")
-    p.Name = "Mittens_AB_FrontBox"
-    p.Anchored = true
-    p.CanCollide = false
-    p.CanTouch = false
-    p.CanQuery = true
-    p.CastShadow = false
-    p.Material = Enum.Material.ForceField
-    p.Parent = Workspace
-    ABBox.liveParts[killer] = p
-    return p
-end
-
-local function ABBox_UpdateFrontBoxes()
+local function NS_makeHitboxAndCheck(killerModel)
     if not Settings.AutoBlockBox then return end
-    local killersFolder = Workspace:FindFirstChild("Players")
-        and Workspace.Players:FindFirstChild("Killers")
-    if not killersFolder then
-        ABBox_DestroyAll()
-        return
-    end
+    if not killerModel or not killerModel.Parent then return end
+    if LP.Character and killerModel == LP.Character then return end
 
-    local alive = {}
-    local myRoot = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
-    local m = Settings.HitboxMultiplier or 1
-    local distVal = Settings.HitboxDistance or 3
+    local killerRoot = killerModel:FindFirstChild("HumanoidRootPart") or killerModel:FindFirstChild("RootPart")
+    if not killerRoot then return end
 
-    for _, killer in ipairs(killersFolder:GetChildren()) do
-        if killer:IsA("Model") and killer ~= LP.Character then
-            local ckr = killer:FindFirstChild("HumanoidRootPart") or killer:FindFirstChild("RootPart")
-            if ckr then
-                alive[killer] = true
-                local hbCfg = NS_getHitboxCfg(killer.Name)
-                local size = Vector3.new(
-                    (hbCfg.width or 6) * m,
-                    (hbCfg.height or 6) * m,
-                    (hbCfg.length or 9) * m
-                )
-                local d = hbCfg.distance or distVal
-                -- In front of the killer (along LookVector)
-                local followCFrame = ckr.CFrame * CFrame.new(0, 0, -d)
+    local hbCfg = NS_getHitboxCfg(killerModel.Name)
+    local m = tonumber(Settings.HitboxMultiplier) or 1
+    local size = Vector3.new(
+        (hbCfg.width or 6) * m,
+        (hbCfg.height or 6) * m,
+        (hbCfg.length or 9) * m
+    )
+    local distVal = hbCfg.distance or (tonumber(Settings.HitboxDistance) or 3)
+    local life = hbCfg.life or hbCfg.dura or 0.35
+    local dura = hbCfg.dura or 0.35
+    local myGen = ABBox.stopGen or 0
 
-                local hb = ABBox_EnsurePart(killer)
-                hb.Size = size
-                hb.CFrame = followCFrame
-                hb.Color = Settings.HitboxColor or Color3.fromRGB(255, 140, 30)
-                if Settings.ShowHitboxVisual then
-                    hb.Transparency = 1 - (Settings.HitboxTransparency or 0.5)
-                else
-                    hb.Transparency = 1
-                end
+    task.spawn(function()
+        local startT = tick()
+        local blockedOnce = false
+        while tick() - startT < dura do
+            if (ABBox.stopGen or 0) ~= myGen then break end
+            if not Settings.AutoBlockBox then break end
+            local ckr = killerModel:FindFirstChild("HumanoidRootPart") or killerModel:FindFirstChild("RootPart")
+            if not ckr then break end
 
-                -- Inside check (HRP in box)
-                local found = false
-                if myRoot then
-                    local rel = hb.CFrame:PointToObjectSpace(myRoot.Position)
-                    local half = size * 0.5
-                    if math.abs(rel.X) <= half.X and math.abs(rel.Y) <= half.Y and math.abs(rel.Z) <= half.Z then
-                        found = true
-                    end
-                end
-                if found then
-                    local now = os.clock()
-                    local last = ABBox.lastFire[killer] or 0
-                    if now - last >= ABBox.fireCooldown then
-                        ABBox.lastFire[killer] = now
-                        fireAB_Switch()
-                        fireAB_Switch()
-                    end
+            -- in front of killer
+            local followCFrame = ckr.CFrame * CFrame.new(0, 0, -distVal)
+
+            local hb = Instance.new("Part")
+            hb.Name = "Mittens_AB_Hitbox"
+            hb.Anchored = true
+            hb.CanCollide = false
+            hb.CanTouch = false
+            hb.CanQuery = true
+            hb.CastShadow = false
+            hb.Material = Enum.Material.ForceField
+            hb.Size = size
+            hb.CFrame = followCFrame
+            hb.Color = Settings.HitboxColor or Color3.fromRGB(255, 130, 20)
+            if Settings.ShowHitboxVisual then
+                local t = tonumber(Settings.HitboxTransparency)
+                if t == nil then t = 0.5 end
+                hb.Transparency = math.clamp(1 - t, 0, 1)
+            else
+                hb.Transparency = 1
+            end
+            hb.Parent = Workspace
+            Debris:AddItem(hb, life)
+
+            local found = false
+            local myRoot = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+            if myRoot then
+                local rel = hb.CFrame:PointToObjectSpace(myRoot.Position)
+                local half = size * 0.5
+                if math.abs(rel.X) <= half.X and math.abs(rel.Y) <= half.Y and math.abs(rel.Z) <= half.Z then
+                    found = true
                 end
             end
-        end
-    end
 
-    for k, p in pairs(ABBox.liveParts) do
-        if not alive[k] then
-            pcall(function() if p and p.Parent then p:Destroy() end end)
-            ABBox.liveParts[k] = nil
-            ABBox.lastFire[k] = nil
+            if found and not blockedOnce then
+                blockedOnce = true
+                local now = os.clock()
+                local last = ABBox.lastFire[killerModel] or 0
+                if now - last >= ABBox.fireCooldown then
+                    ABBox.lastFire[killerModel] = now
+                    fireAB_Switch()
+                    fireAB_Switch()
+                    fireAB_Switch()
+                end
+            end
+
+            RunService.Heartbeat:Wait()
         end
-    end
+    end)
 end
 
 function createBlockBox(killer)
-    -- Name-filtered detect still fires block; box path is continuous via Heartbeat
-    if not Settings.AutoBlockBox then
+    if not killer then return end
+    if Settings.AutoBlockBox then
+        NS_makeHitboxAndCheck(killer)
+    else
         fireAB_Switch()
         fireAB_Switch()
+    end
+end
+
+-- Watch killer ability attributes; only then spawn the box
+local function checkKillerAttack()
+    local killers = Workspace:FindFirstChild("Players")
+        and Workspace.Players:FindFirstChild("Killers")
+    if not killers then return end
+
+    for k in pairs(ABBox.attrStates) do
+        if not k.Parent then ABBox.attrStates[k] = nil end
+    end
+
+    for _, killer in ipairs(killers:GetChildren()) do
+        if killer:IsA("Model") then
+            local curAbility   = killer:GetAttribute("AbilityLastUsed") or 0
+            local curAbilities = killer:GetAttribute("AbilitiesUsed") or 0
+            local st = ABBox.attrStates[killer]
+            if not st then
+                ABBox.attrStates[killer] = { lastAbility = curAbility, lastUsed = curAbilities, locked = false }
+            else
+                local abilityInc = curAbility > st.lastAbility
+                local usedInc = curAbilities > st.lastUsed
+                if usedInc then st.locked = true end
+                if abilityInc then
+                    if st.locked then
+                        st.locked = false
+                    else
+                        NS_makeHitboxAndCheck(killer)
+                    end
+                end
+                st.lastAbility = curAbility
+                st.lastUsed = curAbilities
+            end
+        end
     end
 end
 
@@ -685,13 +784,13 @@ local function startABBoxLoop()
     if ABBox_conn then return end
     ABBox_conn = RunService.Heartbeat:Connect(function()
         if not Settings.AutoBlockBox then return end
-        pcall(ABBox_UpdateFrontBoxes)
+        pcall(checkKillerAttack)
     end)
 end
 local function stopABBoxLoop()
     if ABBox_conn then pcall(function() ABBox_conn:Disconnect() end); ABBox_conn = nil end
-    ABBox.stopGen = ABBox.stopGen + 1
-    ABBox_DestroyAll()
+    ABBox.stopGen = (ABBox.stopGen or 0) + 1
+    ABBox.attrStates = {}
     ABBox.lastFire = {}
 end
 
@@ -1573,7 +1672,8 @@ end)
 --═══════════════════════════════════════════════════════════════════════════
 local ESP_CFG = {
     EspGen=false, EspKiller=false, EspSurv=false, EspItem=false, EspGear=false,
-    OutlineOnly=false, NoOutline=false,
+    FillTransparency = 0.7,
+    OutlineTransparency = 0,
     killerColor    = Color3.fromRGB(255, 0, 0),
     survivorColor  = Color3.fromRGB(0, 0, 255),
     generatorColor = Color3.fromRGB(221, 51, 255),
@@ -1590,20 +1690,37 @@ local function ESP_Drop(m)
     end
 end
 
+local function ESP_ApplyStyle(hl, c)
+    if not hl then return end
+    hl.FillColor = c
+    hl.OutlineColor = c
+    hl.FillTransparency = tonumber(ESP_CFG.FillTransparency) or 0.7
+    hl.OutlineTransparency = tonumber(ESP_CFG.OutlineTransparency) or 0
+end
+
+local function ESP_RefreshAll()
+    for _, d in pairs(ESP_Cache) do
+        if d and d.hl then
+            ESP_ApplyStyle(d.hl, d.color or d.hl.FillColor)
+        end
+    end
+end
+
 local function ESP_Make(m, c)
     if not m or not m.Parent then return nil end
     local cached = ESP_Cache[m]
     if cached then
-        if cached.hl then cached.hl.FillColor = c; cached.hl.OutlineColor = c end
+        if cached.hl then
+            cached.color = c
+            ESP_ApplyStyle(cached.hl, c)
+        end
         return cached
     end
     local ok, d = pcall(function()
         local hl = Instance.new("Highlight")
         hl.Name = "Sys_ESP_HL"; hl.Adornee = m
-        hl.FillColor, hl.OutlineColor = c, c
-        hl.FillTransparency    = ESP_CFG.OutlineOnly and 1 or 0.7
-        hl.OutlineTransparency = ESP_CFG.NoOutline  and 1 or 0
         hl.DepthMode = Enum.HighlightDepthMode.AlwaysOnTop
+        ESP_ApplyStyle(hl, c)
         hl.Parent = m
         return { hl=hl, color=c }
     end)
@@ -2300,29 +2417,37 @@ local function Stam_SetInfinite(v)
 end
 
 --═══════════════════════════════════════════════════════════════════════════
--- UI: HOME — spinning avatar only
---═══════════════════════════════════════════════════════════════════════════
-local AvatarBox = Tabs.Home:AddGroupbox({ Side = "Left", Name = LP.DisplayName, IconName = "user" })
-local View = make("ViewportFrame", {
-    Size = UDim2.fromScale(1, 1), ZIndex = 5,
-    BackgroundColor3 = Theme.MainColor, BorderSizePixel = 0,
-    Ambient = Color3.fromRGB(205, 185, 165), LightColor = Color3.new(1, 1, 1),
-})
+
+---------------- HOME ----------------
+Tabs.Home:AddParagraph({ Title = "Welcome, " .. LP.DisplayName, Content = "User ID: " .. LP.UserId .. "\nExecutions: " .. tostring(ExecCount) })
+local statsText = Tabs.Home:AddParagraph({ Title = "Performance", Content = "Loading..." })
+local TimePara = Tabs.Home:AddParagraph({ Title = "Session", Content = "Time in UI: 0s" })
+task.spawn(function()
+    while not _G._ShuttingDown and not Fluent.Unloaded do
+        local sec = math.floor(os.clock() - SessionStart)
+        pcall(function() TimePara:SetDesc(string.format("Time in UI: %dm %ds", math.floor(sec/60), sec % 60)) end)
+        task.wait(1)
+    end
+end)
+
+Tabs.Home:AddToggle("Spin", { Title = "Spin avatar", Default = true })
+easySlider(Tabs.Home, "SpinSpeed", { Title = "Spin speed", Default = 60, Min = -360, Max = 360, Rounding = 0 })
+
+local View = make("ViewportFrame", { Parent = Tabs.Home.Container, Size = UDim2.new(1, -4, 0, 200),
+    BackgroundColor3 = Color3.fromRGB(38, 27, 18), BorderSizePixel = 0,
+    Ambient = Color3.fromRGB(210, 182, 160), LightColor = Color3.new(1, 1, 1) })
 make("UICorner", { Parent = View, CornerRadius = UDim.new(0, 8) })
 local World = make("WorldModel", { Parent = View })
-local Camera = make("Camera", {
-    Parent = View, FieldOfView = 40,
-    CFrame = CFrame.lookAt(Vector3.new(0, 0.5, -10), Vector3.zero),
-})
+local Camera = make("Camera", { Parent = View, FieldOfView = 40,
+    CFrame = CFrame.lookAt(Vector3.new(0, 0.5, -10), Vector3.zero) })
 View.CurrentCamera = Camera
-AvatarBox:AddUIPassthrough("AvatarView", { Instance = View, Height = 200 })
 
 local avatar
 local function loadAvatar(char)
     if not char then return end
     char:WaitForChild("HumanoidRootPart", 10)
     task.wait(1)
-    if Library.Unloaded then return end
+    if Fluent.Unloaded then return end
     local old = char.Archivable
     char.Archivable = true
     local clone = char:Clone()
@@ -2336,113 +2461,46 @@ local function loadAvatar(char)
     avatar.Parent = World
 end
 task.spawn(loadAvatar, LP.Character)
-local charConn = LP.CharacterAdded:Connect(loadAvatar)
+table.insert(conns, LP.CharacterAdded:Connect(loadAvatar))
+Tabs.Home:AddButton({ Title = "Refresh avatar", Callback = function() task.spawn(loadAvatar, LP.Character) end })
 
-AvatarBox:AddToggle("SpinAvatar", { Text = "Spin", Default = true })
-AvatarBox:AddSlider("SpinSpeed", { Text = "Spin speed", Default = 60, Min = -360, Max = 360, Rounding = 0, Suffix = "°/s" })
-AvatarBox:AddButton({ Text = "Refresh avatar", Func = function() task.spawn(loadAvatar, LP.Character) end })
-
---═══════════════════════════════════════════════════════════════════════════
--- UI: AUTO BLOCK TAB
---═══════════════════════════════════════════════════════════════════════════
-local ABGroup = Tabs.AutoBlock:AddGroupbox({ Side = "Left", Name = "Auto Block", IconName = "shield" })
-
-ABGroup:AddToggle("AutoBlock", {
-    Text = "Name-Filtered Auto Block",
-    Tooltip = "Blocks abilities matching the name list via animation/sound/attribute detection",
-    Default = false,
-    Callback = function(v)
-        Settings.AutoBlock = v
-        _G.AutoBlockEnabled = v
-    end,
-})
-
-ABGroup:AddToggle("AutoBlockBox", {
-    Text = "Front Box Auto Block",
-    Tooltip = "One box stays in front of each killer. Stand inside to block.",
-    Default = false,
+---------------- AUTO BLOCK ----------------
+local ABSec = Tabs.AutoBlock:AddSection("Auto Block")
+ABSec:AddToggle("AutoBlock", { Title = "Name-Filtered Auto Block", Default = false,
+    Callback = function(v) Settings.AutoBlock = v; _G.AutoBlockEnabled = v end })
+ABSec:AddToggle("AutoBlockBox", { Title = "Box Auto Block (on attack only)", Default = false,
     Callback = function(v)
         Settings.AutoBlockBox = v
         if v then startABBoxLoop() else stopABBoxLoop() end
-    end,
-})
+    end })
+ABSec:AddToggle("ShowHitboxVisual", { Title = "Show Hitbox", Default = false,
+    Callback = function(v) Settings.ShowHitboxVisual = v end })
+ABSec:AddColorpicker("HitboxColor", { Title = "Hitbox colour", Default = ORANGE,
+    Callback = function(c) Settings.HitboxColor = c end })
+easySlider(ABSec, "HitboxMultiplier", { Title = "Hitbox Multiplier", Default = 1, Min = 0.5, Max = 3, Rounding = 1,
+    Callback = function(v) Settings.HitboxMultiplier = tonumber(v) or 1 end })
+easySlider(ABSec, "HitboxDistance", { Title = "Hitbox Distance", Default = 3, Min = 0, Max = 12, Rounding = 0,
+    Callback = function(v) Settings.HitboxDistance = tonumber(v) or 3 end })
+easySlider(ABSec, "HitboxTransparency", { Title = "Hitbox Transparency", Default = 0.5, Min = 0, Max = 1, Rounding = 2,
+    Callback = function(v) Settings.HitboxTransparency = v end })
 
-ABGroup:AddToggle("ShowHitboxVisual", {
-    Text = "Show Hitbox",
-    Default = false,
-    Callback = function(v) Settings.ShowHitboxVisual = v end,
-}):AddColorPicker("HitboxColor", {
-    Default = Color3.fromRGB(255, 140, 30),
-    Title = "Hitbox colour",
-    Callback = function(c) Settings.HitboxColor = c end,
-})
-
-ABGroup:AddSlider("HitboxMultiplier", {
-    Text = "Hitbox Multiplier",
-    Tooltip = "Scale of the box size (1 = default)",
-    Default = 1, Min = 0.5, Max = 3, Rounding = 1,
-    Suffix = "x",
-    Callback = function(v) Settings.HitboxMultiplier = v end,
-})
-
-ABGroup:AddSlider("HitboxDistance", {
-    Text = "Hitbox Distance",
-    Tooltip = "Studs behind the killer where the box is placed",
-    Default = 3, Min = 0, Max = 12, Rounding = 0,
-    Suffix = " studs",
-    Callback = function(v) Settings.HitboxDistance = v end,
-})
-
-ABGroup:AddSlider("HitboxTransparency", {
-    Text = "Hitbox Transparency",
-    Default = 0.5, Min = 0, Max = 1, Rounding = 2,
-    Callback = function(v) Settings.HitboxTransparency = v end,
-})
-
--- HDT on Auto Block tab
-local HDTGroup = Tabs.AutoBlock:AddGroupbox({ Side = "Right", Name = "HDT", IconName = "zap" })
-
-HDTGroup:AddToggle("HDT_Enabled", {
-    Text = "HDT (Dash to Killer)",
-    Tooltip = "Dashes to the killer when a tracked animation plays",
-    Default = false,
+local HDTSec = Tabs.AutoBlock:AddSection("HDT")
+HDTSec:AddToggle("HDT_Enabled", { Title = "HDT (Dash to Killer)", Default = false,
     Callback = function(v)
-        HDT.enabled = v
-        Settings.HDT_Enabled = v
+        HDT.enabled = v; Settings.HDT_Enabled = v
         if v then HDT_StartWatcher() else HDT_StopWatcher() end
-    end,
-})
+    end })
+HDTSec:AddToggle("HDT_RequireDamage", { Title = "Require recent damage", Default = false,
+    Callback = function(v) HDT.requireDamage = v end })
+easySlider(HDTSec, "HDT_Speed", { Title = "HDT Speed", Default = 40, Min = 10, Max = 100, Rounding = 0,
+    Callback = function(v) HDT.speed = v; Settings.HDT_Speed = v end })
+easySlider(HDTSec, "HDT_Delay", { Title = "HDT Delay", Default = 0.05, Min = 0, Max = 1, Rounding = 2,
+    Callback = function(v) HDT.delay = v; Settings.HDT_Delay = v end })
+easySlider(HDTSec, "HDT_Duration", { Title = "HDT Duration", Default = 0.6, Min = 0.1, Max = 2, Rounding = 2,
+    Callback = function(v) HDT.duration = v; Settings.HDT_Duration = v end })
 
-HDTGroup:AddToggle("HDT_RequireDamage", {
-    Text = "Require recent damage",
-    Default = false,
-    Callback = function(v) HDT.requireDamage = v end,
-})
-
-HDTGroup:AddSlider("HDT_Speed", {
-    Text = "HDT Speed",
-    Default = 40, Min = 10, Max = 100, Rounding = 0,
-    Callback = function(v) HDT.speed = v; Settings.HDT_Speed = v end,
-})
-
-HDTGroup:AddSlider("HDT_Delay", {
-    Text = "HDT Delay",
-    Default = 0.05, Min = 0, Max = 1, Rounding = 2, Suffix = "s",
-    Callback = function(v) HDT.delay = v; Settings.HDT_Delay = v end,
-})
-
-HDTGroup:AddSlider("HDT_Duration", {
-    Text = "HDT Duration",
-    Default = 0.6, Min = 0.1, Max = 2, Rounding = 2, Suffix = "s",
-    Callback = function(v) HDT.duration = v; Settings.HDT_Duration = v end,
-})
-
---═══════════════════════════════════════════════════════════════════════════
--- UI: COMBAT TAB — Aimbot, Silent Aim, Backstab
--- Character pick → Distance / Lock / Prediction bind to THAT character only
---═══════════════════════════════════════════════════════════════════════════
-local AimbotGroup = Tabs.Combat:AddGroupbox({ Side = "Left", Name = "Aimbot", IconName = "crosshair" })
-
+---------------- COMBAT ----------------
+local AimSec = Tabs.Combat:AddSection("Aimbot")
 local AIM_CHAR_DEFAULTS = {
     Guest1337 = { Distance = 50, LockDuration = 1.3, Prediction = 0 },
     Shedlekey = { Distance = 29, LockDuration = 1.2, Prediction = 0 },
@@ -2451,28 +2509,24 @@ local AIM_CHAR_DEFAULTS = {
     Pizza     = { Distance = 50, LockDuration = 1.2, Prediction = 0 },
     JaneDoe   = { Distance = 50, LockDuration = 1.1, Prediction = 0 },
 }
-
+local _aimbotSyncing = false
 local function Aimbot_CurrentName()
     local sel = GH_Aimbot.Selected and GH_Aimbot.Selected[1]
     if type(sel) == "string" and GH_Aimbot.AimbotValues[sel] then return sel end
     return "Guest1337"
 end
-
 local function Aimbot_WriteToChar(field, value)
     local name = Aimbot_CurrentName()
     local vals = GH_Aimbot.AimbotValues[name]
     if not vals then return end
     vals[field] = value
     Settings["AimbotGH_" .. name .. "_" .. field] = value
-    -- Chance uses shared Settings keys already used by GH_Start
     if name == "Chance" then
         if field == "LockDuration" then Settings.AimbotGH_Chance_LockDuration = value end
         if field == "Prediction" then Settings.AimbotGH_Chance_Prediction = value end
         if field == "Delay" then Settings.AimbotGH_Chance_Delay = value end
     end
 end
-
-local _aimbotSyncing = false
 local function Aimbot_LoadSlidersForChar(name)
     local vals = GH_Aimbot.AimbotValues[name] or AIM_CHAR_DEFAULTS[name] or AIM_CHAR_DEFAULTS.Guest1337
     _aimbotSyncing = true
@@ -2480,46 +2534,15 @@ local function Aimbot_LoadSlidersForChar(name)
         if Options.Aim_Distance then Options.Aim_Distance:SetValue(vals.Distance or 50) end
         if Options.Aim_LockDuration then Options.Aim_LockDuration:SetValue(vals.LockDuration or 1.2) end
         if Options.Aim_Prediction then Options.Aim_Prediction:SetValue(vals.Prediction or 0) end
-        if Options.Aim_ChanceDelay then Options.Aim_ChanceDelay:SetValue(vals.Delay or Settings.AimbotGH_Chance_Delay or 0.3) end
-        if Options.Aim_ChanceFreeze and Options.Aim_ChanceFreeze.SetValue then
-            Options.Aim_ChanceFreeze:SetValue(vals.FreezeChar == true)
-        end
-        if Options.Aim_PizzaMode and vals.TargetMode then
-            Options.Aim_PizzaMode:SetValue(vals.TargetMode)
-        end
     end)
     _aimbotSyncing = false
-    -- Show Chance / Pizza extras via dependency if available
-    pcall(function()
-        if Toggles and Toggles.Aim_ShowChance then Toggles.Aim_ShowChance:SetValue(name == "Chance") end
-        if Toggles and Toggles.Aim_ShowPizza then Toggles.Aim_ShowPizza:SetValue(name == "Pizza") end
-    end)
 end
 
-AimbotGroup:AddToggle("GlobalAimbotEnabled", {
-    Text = "Enable Aimbot",
-    Default = false,
-    Callback = function(v)
-        Settings.GlobalAimbotEnabled = v
-        if v then GH_Start() else GH_Stop() end
-    end,
-})
-
-AimbotGroup:AddDropdown("GlobalAimbotMode", {
-    Text = "Aim mode",
-    Values = { "Character Lock", "Char + Cam Lock" },
-    Default = 1,
-    Callback = function(v)
-        Settings.GlobalAimbotMode = v
-        GH_Aimbot.GlobalMode = v
-    end,
-})
-
-AimbotGroup:AddDropdown("AimbotSelected", {
-    Text = "Character",
-    Multi = false,
-    Values = { "Guest1337", "Shedlekey", "TwoTime", "Chance", "Pizza", "JaneDoe" },
-    Default = 1,
+AimSec:AddToggle("GlobalAimbotEnabled", { Title = "Enable Aimbot", Default = false,
+    Callback = function(v) Settings.GlobalAimbotEnabled = v; if v then GH_Start() else GH_Stop() end end })
+AimSec:AddDropdown("GlobalAimbotMode", { Title = "Aim mode", Values = { "Character Lock", "Char + Cam Lock" }, Default = 1,
+    Callback = function(v) Settings.GlobalAimbotMode = v; GH_Aimbot.GlobalMode = v end })
+AimSec:AddDropdown("AimbotSelected", { Title = "Character", Values = { "Guest1337", "Shedlekey", "TwoTime", "Chance", "Pizza", "JaneDoe" }, Default = 1,
     Callback = function(v)
         local name = type(v) == "table" and (v[1] or next(v)) or v
         if type(name) ~= "string" or name == "" then return end
@@ -2527,76 +2550,32 @@ AimbotGroup:AddDropdown("AimbotSelected", {
         Settings.AimbotSelected = { name }
         GH_ApplySelection()
         Aimbot_LoadSlidersForChar(name)
-    end,
-})
-
-AimbotGroup:AddDivider()
-AimbotGroup:AddLabel("Settings for selected character")
-
-AimbotGroup:AddSlider("Aim_Distance", {
-    Text = "Distance",
-    Default = 50, Min = 5, Max = 200, Rounding = 0, Suffix = " studs",
+    end })
+easySlider(AimSec, "Aim_Distance", { Title = "Distance", Default = 50, Min = 5, Max = 200, Rounding = 0,
+    Callback = function(v) if not _aimbotSyncing then Aimbot_WriteToChar("Distance", v) end end })
+easySlider(AimSec, "Aim_LockDuration", { Title = "Lock Duration", Default = 1.3, Min = 0.1, Max = 5, Rounding = 1,
+    Callback = function(v) if not _aimbotSyncing then Aimbot_WriteToChar("LockDuration", v) end end })
+easySlider(AimSec, "Aim_Prediction", { Title = "Prediction", Default = 0, Min = 0, Max = 10, Rounding = 1,
+    Callback = function(v) if not _aimbotSyncing then Aimbot_WriteToChar("Prediction", v) end end })
+AimSec:AddToggle("Aim_ChanceFreeze", { Title = "Chance: Freeze character", Default = false,
     Callback = function(v)
-        if _aimbotSyncing then return end
-        Aimbot_WriteToChar("Distance", v)
-    end,
-})
-
-AimbotGroup:AddSlider("Aim_LockDuration", {
-    Text = "Lock Duration",
-    Default = 1.3, Min = 0.1, Max = 5, Rounding = 1, Suffix = "s",
-    Callback = function(v)
-        if _aimbotSyncing then return end
-        Aimbot_WriteToChar("LockDuration", v)
-    end,
-})
-
-AimbotGroup:AddSlider("Aim_Prediction", {
-    Text = "Prediction",
-    Default = 0, Min = 0, Max = 10, Rounding = 1,
-    Callback = function(v)
-        if _aimbotSyncing then return end
-        Aimbot_WriteToChar("Prediction", v)
-    end,
-})
-
--- Chance-only extras (always visible but only applied when Chance is selected)
-AimbotGroup:AddToggle("Aim_ChanceFreeze", {
-    Text = "Chance: Freeze character",
-    Default = false,
-    Callback = function(v)
-        if _aimbotSyncing then return end
         if Aimbot_CurrentName() ~= "Chance" then return end
         GH_Aimbot.AimbotValues.Chance.FreezeChar = v
         Settings.AimbotGH_Chance_FreezeChar = v
-    end,
-})
-
-AimbotGroup:AddSlider("Aim_ChanceDelay", {
-    Text = "Chance: Delay",
-    Default = 0.3, Min = 0, Max = 2, Rounding = 2, Suffix = "s",
+    end })
+easySlider(AimSec, "Aim_ChanceDelay", { Title = "Chance: Delay", Default = 0.3, Min = 0, Max = 2, Rounding = 2,
     Callback = function(v)
-        if _aimbotSyncing then return end
         if Aimbot_CurrentName() ~= "Chance" then return end
         Aimbot_WriteToChar("Delay", v)
         GH_Aimbot.AimbotValues.Chance.Delay = v
         Settings.AimbotGH_Chance_Delay = v
-    end,
-})
-
-AimbotGroup:AddDropdown("Aim_PizzaMode", {
-    Text = "Pizza: Target mode",
-    Values = { "Nearest One", "Lowest HP" },
-    Default = 1,
+    end })
+AimSec:AddDropdown("Aim_PizzaMode", { Title = "Pizza: Target mode", Values = { "Nearest One", "Lowest HP" }, Default = 1,
     Callback = function(v)
-        if _aimbotSyncing then return end
         if Aimbot_CurrentName() ~= "Pizza" then return end
         GH_Aimbot.AimbotValues.Pizza.TargetMode = v
         Settings.AimbotGH_Pizza_TargetMode = v
-    end,
-})
-
--- Seed selection + slider values on load
+    end })
 task.defer(function()
     local name = Aimbot_CurrentName()
     GH_Aimbot.Selected = { name }
@@ -2605,297 +2584,143 @@ task.defer(function()
     Aimbot_LoadSlidersForChar(name)
 end)
 
--- Silent Aim
-local SilentGroup = Tabs.Combat:AddGroupbox({ Side = "Right", Name = "Silent Aim", IconName = "locate" })
+local SilentSec = Tabs.Combat:AddSection("Silent Aim")
+SilentSec:AddToggle("SilentCrystal", { Title = "Silent Aim (Crystal / Camera)", Default = false,
+    Callback = function(v) Silent.crystal = v; Settings.SilentCrystal = v; if v then Silent_install() end end })
+easySlider(SilentSec, "SilentCrystalPred", { Title = "Crystal prediction", Default = 2.5, Min = 0, Max = 10, Rounding = 1,
+    Callback = function(v) Silent.crystalPred = v; Settings.SilentCrystalPred = v end })
+easySlider(SilentSec, "SilentCrystalY", { Title = "Crystal Y offset", Default = 1.5, Min = -5, Max = 5, Rounding = 1,
+    Callback = function(v) Silent.crystalY = v; Settings.SilentCrystalY = v end })
+SilentSec:AddToggle("SilentDusk", { Title = "Silent Aim (Dusk / Mouse)", Default = false,
+    Callback = function(v) Silent.dusk = v; Settings.SilentDusk = v; if v then Silent_install() end end })
+easySlider(SilentSec, "SilentDuskPred", { Title = "Dusk prediction", Default = 0.5, Min = 0, Max = 10, Rounding = 1,
+    Callback = function(v) Silent.duskPred = v; Settings.SilentDuskPred = v end })
 
-SilentGroup:AddToggle("SilentCrystal", {
-    Text = "Silent Aim (Crystal / Camera)",
-    Default = false,
-    Callback = function(v)
-        Silent.crystal = v
-        Settings.SilentCrystal = v
-        if v then Silent_install() end
-    end,
-})
+local BSSec = Tabs.Combat:AddSection("Backstab")
+BSSec:AddToggle("BS_Enabled", { Title = "Auto Backstab", Default = false, Callback = function(v) Settings.BS_Enabled = v end })
+BSSec:AddToggle("BS_Dashstab", { Title = "Dashstab", Default = false, Callback = function(v) Settings.BS_Dashstab = v end })
+BSSec:AddToggle("BS_AutoStuds", { Title = "Auto distance (studs)", Default = false, Callback = function(v) Settings.BS_AutoStuds = v end })
+BSSec:AddToggle("BS_DetectPing", { Title = "Ping-aware auto distance", Default = false, Callback = function(v) Settings.BS_DetectPing = v end })
+BSSec:AddToggle("BS_MoreDirect", { Title = "More direct position write", Default = false, Callback = function(v) Settings.BS_MoreDirect = v end })
+BSSec:AddToggle("BS_DistCheck", { Title = "Distance check", Default = false, Callback = function(v) Settings.BS_DistCheck = v end })
+easySlider(BSSec, "BS_StartDelay", { Title = "Start delay", Default = 0.05, Min = 0, Max = 1, Rounding = 2, Callback = function(v) Settings.BS_StartDelay = v end })
+easySlider(BSSec, "BS_Duration", { Title = "Duration", Default = 0.2, Min = 0.05, Max = 1, Rounding = 2, Callback = function(v) Settings.BS_Duration = v end })
+easySlider(BSSec, "BS_BehindStuds", { Title = "Behind studs", Default = 4, Min = 1, Max = 10, Rounding = 1, Callback = function(v) Settings.BS_BehindStuds = v end })
+easySlider(BSSec, "BS_AutoStandStuds", { Title = "Auto stand studs", Default = 5.5, Min = 2, Max = 10, Rounding = 1, Callback = function(v) Settings.BS_AutoStandStuds = v end })
+easySlider(BSSec, "BS_AutoRunStuds", { Title = "Auto run studs", Default = 3.4, Min = 1, Max = 8, Rounding = 1, Callback = function(v) Settings.BS_AutoRunStuds = v end })
+easySlider(BSSec, "BS_DistCheckStuds", { Title = "Dist check studs", Default = 7, Min = 1, Max = 20, Rounding = 0, Callback = function(v) Settings.BS_DistCheckStuds = v end })
 
-SilentGroup:AddSlider("SilentCrystalPred", {
-    Text = "Crystal prediction",
-    Default = 2.5, Min = 0, Max = 10, Rounding = 1,
-    Callback = function(v) Silent.crystalPred = v; Settings.SilentCrystalPred = v end,
-})
+---------------- ESP ----------------
+local ESPSec = Tabs.ESP:AddSection("ESP Targets")
+ESPSec:AddToggle("EspKiller", { Title = "Killers", Default = false, Callback = function(v) ESP_CFG.EspKiller = v end })
+ESPSec:AddColorpicker("EspKillerColor", { Title = "Killer colour", Default = Color3.fromRGB(255, 0, 0),
+    Callback = function(c) ESP_CFG.killerColor = c; ESP_RefreshAll() end })
+ESPSec:AddToggle("EspSurv", { Title = "Survivors", Default = false, Callback = function(v) ESP_CFG.EspSurv = v end })
+ESPSec:AddColorpicker("EspSurvColor", { Title = "Survivor colour", Default = Color3.fromRGB(0, 0, 255),
+    Callback = function(c) ESP_CFG.survivorColor = c; ESP_RefreshAll() end })
+ESPSec:AddToggle("EspGen", { Title = "Generators", Default = false, Callback = function(v) ESP_CFG.EspGen = v end })
+ESPSec:AddColorpicker("EspGenColor", { Title = "Generator colour", Default = Color3.fromRGB(221, 51, 255),
+    Callback = function(c) ESP_CFG.generatorColor = c; ESP_RefreshAll() end })
+ESPSec:AddToggle("EspItem", { Title = "Items", Default = false, Callback = function(v) ESP_CFG.EspItem = v end })
+ESPSec:AddColorpicker("EspItemColor", { Title = "Item colour", Default = Color3.fromRGB(0, 255, 255),
+    Callback = function(c) ESP_CFG.itemColor = c; ESP_RefreshAll() end })
+ESPSec:AddToggle("EspGear", { Title = "Gears", Default = false, Callback = function(v) ESP_CFG.EspGear = v end })
+ESPSec:AddColorpicker("EspGearColor", { Title = "Gear colour", Default = Color3.fromRGB(255, 165, 0),
+    Callback = function(c) ESP_CFG.gearColor = c; ESP_RefreshAll() end })
 
-SilentGroup:AddSlider("SilentCrystalY", {
-    Text = "Crystal Y offset",
-    Default = 1.5, Min = -5, Max = 5, Rounding = 1,
-    Callback = function(v) Silent.crystalY = v; Settings.SilentCrystalY = v end,
-})
+local ESPStyle = Tabs.ESP:AddSection("ESP Transparency")
+easySlider(ESPStyle, "EspFillTrans", { Title = "Fill transparency", Default = 0.7, Min = 0, Max = 1, Rounding = 2,
+    Callback = function(v) ESP_CFG.FillTransparency = v; ESP_RefreshAll() end })
+easySlider(ESPStyle, "EspOutlineTrans", { Title = "Outline transparency", Default = 0, Min = 0, Max = 1, Rounding = 2,
+    Callback = function(v) ESP_CFG.OutlineTransparency = v; ESP_RefreshAll() end })
 
-SilentGroup:AddDivider()
+---------------- UTILITY ----------------
+local GSSec = Tabs.Utility:AddSection("Generator Solver")
+GSSec:AddToggle("GS_Enabled", { Title = "Enable Generator Solver", Default = false,
+    Callback = function(v) if v then GS_Enable() else GS_Disable() end end })
+easySlider(GSSec, "GS_FlowDelay", { Title = "Flow delay", Default = 0.05, Min = 0, Max = 1, Rounding = 2, Callback = function(v) Settings.GS_FlowDelay = v end })
+easySlider(GSSec, "GS_GearDelay", { Title = "Gear delay", Default = 0.05, Min = 0, Max = 1, Rounding = 2, Callback = function(v) Settings.GS_GearDelay = v end })
+easySlider(GSSec, "GS_LockDelay", { Title = "Lock delay", Default = 0.05, Min = 0, Max = 1, Rounding = 2, Callback = function(v) Settings.GS_LockDelay = v end })
+easySlider(GSSec, "GS_StartDelay", { Title = "Start delay", Default = 0.1, Min = 0, Max = 2, Rounding = 2, Callback = function(v) Settings.GS_StartDelay = v end })
 
-SilentGroup:AddToggle("SilentDusk", {
-    Text = "Silent Aim (Dusk / Mouse)",
-    Default = false,
-    Callback = function(v)
-        Silent.dusk = v
-        Settings.SilentDusk = v
-        if v then Silent_install() end
-    end,
-})
+local VeeSec = Tabs.Utility:AddSection("Vee (Veeronica)")
+VeeSec:AddToggle("Vee_AutoTrick", { Title = "Auto Trick", Default = false,
+    Callback = function(v) Settings.Vee_AutoTrick = v; if v then VeerATStart() else VeerATStop() end end })
+VeeSec:AddToggle("Vee_SkateControl", { Title = "Skate Control", Default = false,
+    Callback = function(v) Settings.Vee_SkateControl = v; pcall(function() Vee_SkateControl(v) end) end })
+VeeSec:AddToggle("Vee_CustomStats", { Title = "Custom Stats", Default = false,
+    Callback = function(v) Settings.Vee_CustomStats = v; pcall(function() Vee_ApplyStats() end) end })
+easySlider(VeeSec, "Vee_Sk8Speed", { Title = "Skate Speed", Default = 1.15, Min = 0.5, Max = 3, Rounding = 2,
+    Callback = function(v) Settings.Vee_Sk8Speed = v end })
+easySlider(VeeSec, "Vee_Sk8StaminaCost", { Title = "Stamina Cost", Default = 1.35, Min = 0.1, Max = 3, Rounding = 2,
+    Callback = function(v) Settings.Vee_Sk8StaminaCost = v end })
+easySlider(VeeSec, "Vee_Sk8TrickAirSpeed", { Title = "Trick Air Speed", Default = 1.42, Min = 0.5, Max = 3, Rounding = 2,
+    Callback = function(v) Settings.Vee_Sk8TrickAirSpeed = v end })
+easySlider(VeeSec, "Vee_Sk8BumpPower", { Title = "Bump Power", Default = 11.9, Min = 1, Max = 30, Rounding = 1,
+    Callback = function(v) Settings.Vee_Sk8BumpPower = v end })
+easySlider(VeeSec, "Vee_Sk8TrickStamina", { Title = "Trick Stamina", Default = 4, Min = 0, Max = 20, Rounding = 1,
+    Callback = function(v) Settings.Vee_Sk8TrickStamina = v end })
+easySlider(VeeSec, "Vee_Sk8TrickCooldown", { Title = "Trick Cooldown", Default = 1, Min = 0, Max = 10, Rounding = 1,
+    Callback = function(v) Settings.Vee_Sk8TrickCooldown = v end })
 
-SilentGroup:AddSlider("SilentDuskPred", {
-    Text = "Dusk prediction",
-    Default = 0.5, Min = 0, Max = 10, Rounding = 1,
-    Callback = function(v) Silent.duskPred = v; Settings.SilentDuskPred = v end,
-})
-
--- Backstab
-local BSGroup = Tabs.Combat:AddGroupbox({ Side = "Right", Name = "Backstab", IconName = "sword" })
-
-BSGroup:AddToggle("BS_Enabled", { Text = "Auto Backstab", Default = false,
-    Callback = function(v) Settings.BS_Enabled = v end })
-BSGroup:AddToggle("BS_Dashstab", { Text = "Dashstab", Default = false,
-    Callback = function(v) Settings.BS_Dashstab = v end })
-BSGroup:AddToggle("BS_AutoStuds", { Text = "Auto distance (studs)", Default = false,
-    Callback = function(v) Settings.BS_AutoStuds = v end })
-BSGroup:AddToggle("BS_DetectPing", { Text = "Ping-aware auto distance", Default = false,
-    Callback = function(v) Settings.BS_DetectPing = v end })
-BSGroup:AddToggle("BS_MoreDirect", { Text = "More direct position write", Default = false,
-    Callback = function(v) Settings.BS_MoreDirect = v end })
-BSGroup:AddToggle("BS_DistCheck", { Text = "Distance check", Default = false,
-    Callback = function(v) Settings.BS_DistCheck = v end })
-
-BSGroup:AddSlider("BS_StartDelay", { Text = "Start delay", Default = 0.05, Min = 0, Max = 1, Rounding = 2, Suffix = "s",
-    Callback = function(v) Settings.BS_StartDelay = v end })
-BSGroup:AddSlider("BS_Duration", { Text = "Duration", Default = 0.2, Min = 0.05, Max = 1, Rounding = 2, Suffix = "s",
-    Callback = function(v) Settings.BS_Duration = v end })
-BSGroup:AddSlider("BS_BehindStuds", { Text = "Behind studs (manual)", Default = 4, Min = 1, Max = 10, Rounding = 1,
-    Callback = function(v) BS.bsBehindStuds = v; Settings.BS_BehindStuds = v end })
-BSGroup:AddSlider("BS_AutoStandStuds", { Text = "Auto stand studs", Default = 5.5, Min = 2, Max = 10, Rounding = 1,
-    Callback = function(v) Settings.BS_AutoStandStuds = v end })
-BSGroup:AddSlider("BS_AutoRunStuds", { Text = "Auto run studs", Default = 3.4, Min = 1, Max = 8, Rounding = 1,
-    Callback = function(v) Settings.BS_AutoRunStuds = v end })
-BSGroup:AddSlider("BS_DistCheckStuds", { Text = "Dist check studs", Default = 7, Min = 1, Max = 20, Rounding = 0,
-    Callback = function(v) Settings.BS_DistCheckStuds = v end })
-
---═══════════════════════════════════════════════════════════════════════════
--- UI: ESP TAB (billboard removed)
---═══════════════════════════════════════════════════════════════════════════
-local ESPGroup = Tabs.ESP:AddGroupbox({ Side = "Left", Name = "ESP Targets", IconName = "eye" })
-
-ESPGroup:AddToggle("EspKiller", { Text = "Killers", Default = false,
-    Callback = function(v) ESP_CFG.EspKiller = v end
-}):AddColorPicker("EspKillerColor", { Default = Color3.fromRGB(255, 0, 0), Title = "Killer colour",
-    Callback = function(c) ESP_CFG.killerColor = c end })
-
-ESPGroup:AddToggle("EspSurv", { Text = "Survivors", Default = false,
-    Callback = function(v) ESP_CFG.EspSurv = v end
-}):AddColorPicker("EspSurvColor", { Default = Color3.fromRGB(0, 0, 255), Title = "Survivor colour",
-    Callback = function(c) ESP_CFG.survivorColor = c end })
-
-ESPGroup:AddToggle("EspGen", { Text = "Generators", Default = false,
-    Callback = function(v) ESP_CFG.EspGen = v end
-}):AddColorPicker("EspGenColor", { Default = Color3.fromRGB(221, 51, 255), Title = "Generator colour",
-    Callback = function(c) ESP_CFG.generatorColor = c end })
-
-ESPGroup:AddToggle("EspItem", { Text = "Items", Default = false,
-    Callback = function(v) ESP_CFG.EspItem = v end
-}):AddColorPicker("EspItemColor", { Default = Color3.fromRGB(0, 255, 255), Title = "Item colour",
-    Callback = function(c) ESP_CFG.itemColor = c end })
-
-ESPGroup:AddToggle("EspGear", { Text = "Gears", Default = false,
-    Callback = function(v) ESP_CFG.EspGear = v end
-}):AddColorPicker("EspGearColor", { Default = Color3.fromRGB(255, 165, 0), Title = "Gear colour",
-    Callback = function(c) ESP_CFG.gearColor = c end })
-
-ESPGroup:AddDivider()
-
-local ESPOptions = Tabs.ESP:AddGroupbox({ Side = "Right", Name = "ESP Style", IconName = "palette" })
--- outline options removed
-
---═══════════════════════════════════════════════════════════════════════════
--- UI: UTILITY TAB — Generator Solver, Vee, Stamina
---═══════════════════════════════════════════════════════════════════════════
-local GSGroup = Tabs.Utility:AddGroupbox({ Side = "Left", Name = "Generator Solver", IconName = "zap" })
-
-GSGroup:AddToggle("GS_Enabled", {
-    Text = "Enable Generator Solver",
-    Default = false,
-    Callback = function(v)
-        if v then GS_Enable() else GS_Disable() end
-    end,
-})
-
-GSGroup:AddSlider("GS_FlowDelay", { Text = "Flow delay", Default = 0.05, Min = 0, Max = 1, Rounding = 2, Suffix = "s",
-    Callback = function(v) Settings.GS_FlowDelay = v end })
-GSGroup:AddSlider("GS_GearDelay", { Text = "Gear delay", Default = 0.05, Min = 0, Max = 1, Rounding = 2, Suffix = "s",
-    Callback = function(v) Settings.GS_GearDelay = v end })
-GSGroup:AddSlider("GS_LockDelay", { Text = "Lock delay", Default = 0.05, Min = 0, Max = 1, Rounding = 2, Suffix = "s",
-    Callback = function(v) Settings.GS_LockDelay = v end })
-GSGroup:AddSlider("GS_StartDelay", { Text = "Start delay", Default = 0.1, Min = 0, Max = 2, Rounding = 2, Suffix = "s",
-    Callback = function(v) Settings.GS_StartDelay = v end })
-
-local VeeGroup = Tabs.Utility:AddGroupbox({ Side = "Left", Name = "Vee (Veeronica)", IconName = "skateboard" })
-
-VeeGroup:AddToggle("Vee_AutoTrick", {
-    Text = "Auto Trick",
-    Default = false,
-    Callback = function(v)
-        Settings.Vee_AutoTrick = v
-        if v then VeerATStart() else VeerATStop() end
-    end,
-})
-
-VeeGroup:AddToggle("Vee_SkateControl", {
-    Text = "Skate Control",
-    Default = false,
-    Callback = function(v)
-        Settings.Vee_SkateControl = v
-        Vee_SkateControl(v)
-    end,
-})
-
-VeeGroup:AddToggle("Vee_CustomStats", {
-    Text = "Custom Stats",
-    Default = false,
-    Callback = function(v)
-        Settings.Vee_CustomStats = v
-        Vee_ApplyStats()
-    end,
-})
-
-VeeGroup:AddSlider("Vee_Sk8Speed", { Text = "Skate Speed", Default = 1.15, Min = 0.5, Max = 3, Rounding = 2,
-    Callback = function(v) Settings.Vee_Sk8Speed = v; if Settings.Vee_CustomStats then Vee_ApplyStats() end end })
-VeeGroup:AddSlider("Vee_Sk8StaminaCost", { Text = "Stamina Cost", Default = 1.35, Min = 0.1, Max = 3, Rounding = 2,
-    Callback = function(v) Settings.Vee_Sk8StaminaCost = v; if Settings.Vee_CustomStats then Vee_ApplyStats() end end })
-VeeGroup:AddSlider("Vee_Sk8TrickAirSpeed", { Text = "Trick Air Speed", Default = 1.42, Min = 0.5, Max = 3, Rounding = 2,
-    Callback = function(v) Settings.Vee_Sk8TrickAirSpeed = v; if Settings.Vee_CustomStats then Vee_ApplyStats() end end })
-VeeGroup:AddSlider("Vee_Sk8BumpPower", { Text = "Bump Power", Default = 11.9, Min = 1, Max = 30, Rounding = 1,
-    Callback = function(v) Settings.Vee_Sk8BumpPower = v; if Settings.Vee_CustomStats then Vee_ApplyStats() end end })
-VeeGroup:AddSlider("Vee_Sk8TrickStamina", { Text = "Trick Stamina", Default = 4, Min = 0, Max = 20, Rounding = 1,
-    Callback = function(v) Settings.Vee_Sk8TrickStamina = v; if Settings.Vee_CustomStats then Vee_ApplyStats() end end })
-VeeGroup:AddSlider("Vee_Sk8TrickCooldown", { Text = "Trick Cooldown", Default = 1, Min = 0, Max = 10, Rounding = 1,
-    Callback = function(v) Settings.Vee_Sk8TrickCooldown = v; if Settings.Vee_CustomStats then Vee_ApplyStats() end end })
-
-local StamGroup = Tabs.Utility:AddGroupbox({ Side = "Right", Name = "Stamina", IconName = "battery-charging" })
-
-StamGroup:AddToggle("Stam_Infinite", {
-    Text = "Infinite Stamina",
-    Default = false,
-    Callback = function(v) Stam_SetInfinite(v) end,
-})
-
-StamGroup:AddSlider("Stam_MaxStamina", { Text = "Max Stamina", Default = 100, Min = 100, Max = 1000, Rounding = 0,
-    Callback = function(v) Settings.Stam_MaxStamina = v; if Stam.Infinite then Stam_ApplyOnce() end end })
-StamGroup:AddSlider("Stam_SprintSpeed", { Text = "Sprint Speed", Default = 26, Min = 16, Max = 100, Rounding = 0,
+local StamSec = Tabs.Utility:AddSection("Stamina")
+StamSec:AddToggle("Stam_Infinite", { Title = "Infinite Stamina", Default = false, Callback = function(v) Stam_SetInfinite(v) end })
+easySlider(StamSec, "Stam_MaxStamina", { Title = "Max Stamina", Default = 100, Min = 100, Max = 1000, Rounding = 0,
+    Callback = function(v) Settings.Stam_MaxStamina = v end })
+easySlider(StamSec, "Stam_SprintSpeed", { Title = "Sprint Speed", Default = 26, Min = 16, Max = 100, Rounding = 0,
     Callback = function(v) Settings.Stam_SprintSpeed = v; Stam_ApplyOnce() end })
-StamGroup:AddSlider("Stam_StaminaGain", { Text = "Stamina Gain", Default = 20, Min = 0, Max = 100, Rounding = 0,
+easySlider(StamSec, "Stam_StaminaGain", { Title = "Stamina Gain", Default = 20, Min = 0, Max = 100, Rounding = 0,
     Callback = function(v) Settings.Stam_StaminaGain = v; Stam_ApplyOnce() end })
-StamGroup:AddSlider("Stam_StaminaDrain", { Text = "Stamina Drain", Default = 10, Min = 0, Max = 100, Rounding = 0,
+easySlider(StamSec, "Stam_StaminaDrain", { Title = "Stamina Drain", Default = 10, Min = 0, Max = 100, Rounding = 0,
     Callback = function(v) Settings.Stam_StaminaDrain = v; Stam_ApplyOnce() end })
-StamGroup:AddSlider("Stam_RegenDelay", { Text = "Regen Delay", Default = 0.5, Min = 0, Max = 3, Rounding = 2, Suffix = "s",
+easySlider(StamSec, "Stam_RegenDelay", { Title = "Regen Delay", Default = 0.5, Min = 0, Max = 3, Rounding = 2,
     Callback = function(v) Settings.Stam_RegenDelay = v; Stam_ApplyOnce() end })
 
---═══════════════════════════════════════════════════════════════════════════
--- UI: MITTENS FLOATING BUTTON + WATERMARK
---═══════════════════════════════════════════════════════════════════════════
+---------------- MITTENS BUTTON ----------------
 local BUTTON_SIZE = 55
-local MITTENS_URL = "https://raw.githubusercontent.com/Noah0020/Mittens/main/IMG_1ab6c918-8399-4190-aa2b-2fb6b9161324.jpg"
-local MITTENS_FILE = "Mittens.jpg"
 local getAsset = getcustomasset or getsynasset
-local mittensOk, mittensAsset = pcall(function()
+local ok, asset = pcall(function()
     assert(writefile and getAsset, "custom assets not supported")
-    local data = game:HttpGet(MITTENS_URL)
-    assert(#data > 0, "image download was empty")
-    writefile(MITTENS_FILE, data)
-    return getAsset(MITTENS_FILE)
+    local data = game:HttpGet("https://raw.githubusercontent.com/Noah0020/Mittens/main/IMG_1ab6c918-8399-4190-aa2b-2fb6b9161324.jpg")
+    writefile("Mittens.jpg", data)
+    return getAsset("Mittens.jpg")
 end)
-if not mittensOk then warn("Mittens image failed: " .. tostring(mittensAsset)) end
 
 local Gui = make("ScreenGui", { Name = "MittensGui", ResetOnSpawn = false, DisplayOrder = 1000 })
 Gui.Parent = (gethui and gethui()) or LP:WaitForChild("PlayerGui")
-
-local btn = make("ImageButton", {
-    Parent = Gui, Name = "Mittens",
-    Size = UDim2.fromOffset(BUTTON_SIZE, BUTTON_SIZE),
-    Position = UDim2.new(0, 12, 0.4, 0),
-    BackgroundColor3 = Theme.BackgroundColor,
-    Image = mittensOk and mittensAsset or "",
-    ScaleType = Enum.ScaleType.Crop,
-    AutoButtonColor = false,
-})
+local btn = make("ImageButton", { Parent = Gui, Size = UDim2.fromOffset(BUTTON_SIZE, BUTTON_SIZE),
+    Position = UDim2.new(0, 12, 0.4, 0), BackgroundColor3 = Color3.fromRGB(30, 18, 10),
+    Image = ok and asset or "", ScaleType = Enum.ScaleType.Crop, AutoButtonColor = false })
 make("UICorner", { Parent = btn, CornerRadius = UDim.new(1, 0) })
-local stroke = make("UIStroke", { Parent = btn, Thickness = 2, Color = Theme.AccentColor })
-if not mittensOk then
-    make("TextLabel", {
-        Parent = btn, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1,
-        Text = "🐱", TextSize = 28,
-    })
+make("UIStroke", { Parent = btn, Thickness = 2, Color = ORANGE })
+if not ok then
+    make("TextLabel", { Parent = btn, Size = UDim2.fromScale(1, 1), BackgroundTransparency = 1, Text = "🐱", TextSize = 28 })
 end
 
-local press, start, origin, moved
+local press, startP, origin, moved
 btn.InputBegan:Connect(function(i)
     if i.UserInputType == Enum.UserInputType.MouseButton1 or i.UserInputType == Enum.UserInputType.Touch then
-        press, start, origin, moved = i, i.Position, btn.Position, false
+        press, startP, origin, moved = i, i.Position, btn.Position, false
     end
 end)
-Library:GiveSignal(UIS.InputChanged:Connect(function(i)
+table.insert(conns, UIS.InputChanged:Connect(function(i)
     if not press then return end
-    local mouse = press.UserInputType == Enum.UserInputType.MouseButton1
-        and i.UserInputType == Enum.UserInputType.MouseMovement
+    local mouse = press.UserInputType == Enum.UserInputType.MouseButton1 and i.UserInputType == Enum.UserInputType.MouseMovement
     if i ~= press and not mouse then return end
-    local d = i.Position - start
+    local d = i.Position - startP
     if d.Magnitude > 8 then moved = true end
     if moved then
         btn.Position = UDim2.new(origin.X.Scale, origin.X.Offset + d.X, origin.Y.Scale, origin.Y.Offset + d.Y)
     end
 end))
-Library:GiveSignal(UIS.InputEnded:Connect(function(i)
+table.insert(conns, UIS.InputEnded:Connect(function(i)
     if not press then return end
     if i ~= press and i.UserInputType ~= Enum.UserInputType.MouseButton1 then return end
     press = nil
-    if not moved then Library:Toggle() end
+    if not moved then Window:Minimize() end
 end))
 
---═══════════════════════════════════════════════════════════════════════════
--- WATERMARK + ANIMATION LOOP
---═══════════════════════════════════════════════════════════════════════════
-local Mark = Library:AddDraggableLabel("Mittens Hub")
-local angle, frames, last = 0, 0, os.clock()
-local loop = RunService.RenderStepped:Connect(function(dt)
-    frames += 1
-    if Toggles.SpinAvatar and Toggles.SpinAvatar.Value then
-        angle += math.rad((Options.SpinSpeed and Options.SpinSpeed.Value) or 60) * dt
-    end
-    if avatar then avatar:PivotTo(CFrame.Angles(0, angle, 0)) end
-
-    stroke.Color = Library.Scheme.AccentColor
-
-    if os.clock() - last >= 1 then
-        local ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())
-        Mark:SetText(("Mittens | %d FPS | %d ms"):format(frames, ping))
-        frames, last = 0, os.clock()
-    end
-end)
-
---═══════════════════════════════════════════════════════════════════════════
--- UI: SETTINGS TAB
---═══════════════════════════════════════════════════════════════════════════
-local Menu = Tabs.Settings:AddGroupbox({ Side = "Left", Name = "Menu", IconName = "wrench" })
-Menu:AddToggle("Keybinds", { Text = "Keybind menu", Callback = function(v) Library.KeybindFrame.Visible = v end })
-Menu:AddDropdown("NotifSide", { Text = "Notification side", Values = { "Left", "Right" }, Default = "Right",
-    Callback = function(v) Library:SetNotifySide(v) end })
-Menu:AddDropdown("DPI", { Text = "UI scale", Values = { "75%", "100%", "125%", "150%" }, Default = "100%",
-    Callback = function(v) Library:SetDPIScale(tonumber((v:gsub("%%", "")))) end })
-Menu:AddSlider("Corner", { Text = "Corner radius", Default = 8, Min = 0, Max = 20, Rounding = 0,
-    Callback = function(v) Window:SetCornerRadius(v) end })
-Menu:AddLabel("Menu key"):AddKeyPicker("MenuKey", { Default = "RightShift", NoUI = true, Text = "Menu key" })
-Menu:AddButton("Unload", function() Library:Unload() end)
-Library.ToggleKeybind = Options.MenuKey
-
---═══════════════════════════════════════════════════════════════════════════
--- STARTUP
---═══════════════════════════════════════════════════════════════════════════
--- Initial AB asset scan (waits for content, capped at 30s)
+---------------- STARTUP ----------------
 task.spawn(function()
     local waited = 0
     while not _G._ShuttingDown and waited < 30 do
@@ -2905,61 +2730,54 @@ task.spawn(function()
         task.wait(0.5)
         waited += 0.5
     end
-    if not _G._ShuttingDown then attachAssetsWatchers() end
+    if not _G._ShuttingDown then pcall(attachAssetsWatchers) end
 end)
-
--- Killers folder watcher (hooks + round reset)
 task.spawn(function()
     while not _G._ShuttingDown do
-        watchKillersFolder()
+        pcall(watchKillersFolder)
         task.wait(1)
     end
 end)
 
--- Late-arriving Assets fallback
-task.spawn(function()
-    while not _G._ShuttingDown do
-        if not assetsWatched and ReplicatedStorage:FindFirstChild("Assets") then
-            if scanAllKillerAssets() > 0 then attachAssetsWatchers() end
-        end
-        task.wait(2)
+---------------- ANIMATION ----------------
+local angle, frames, last = 0, 0, os.clock()
+table.insert(conns, RunService.RenderStepped:Connect(function(dt)
+    if Fluent.Unloaded then
+        _G._ShuttingDown = true
+        for _, c in ipairs(conns) do pcall(function() c:Disconnect() end) end
+        pcall(function() Gui:Destroy() end)
+        pcall(resetRoundAB)
+        pcall(stopABBoxLoop)
+        pcall(HDT_StopWatcher)
+        pcall(GH_Stop)
+        return
     end
-end)
+    frames += 1
+    if Options.Spin and Options.Spin.Value then
+        angle += math.rad((Options.SpinSpeed and Options.SpinSpeed.Value) or 60) * dt
+    end
+    if avatar then avatar:PivotTo(CFrame.Angles(0, angle, 0)) end
+    if os.clock() - last >= 1 then
+        local ping = math.floor(Stats.Network.ServerStatsItem["Data Ping"]:GetValue())
+        pcall(function() statsText:SetDesc(("%d FPS | %d ms ping"):format(frames, ping)) end)
+        frames, last = 0, os.clock()
+    end
+end))
 
---═══════════════════════════════════════════════════════════════════════════
--- UNLOAD
---═══════════════════════════════════════════════════════════════════════════
-Library:OnUnload(function()
-    _G._ShuttingDown = true
-    pcall(function() loop:Disconnect() end)
-    pcall(function() charConn:Disconnect() end)
-    pcall(function() Gui:Destroy() end)
-    pcall(resetRoundAB)
-    pcall(stopABBoxLoop)
-    pcall(HDT_StopWatcher)
-    pcall(GH_Stop)
-    pcall(VeerATStop)
-    pcall(Stam_StopLoop)
-    for _, c in ipairs(persistentAssetConns) do pcall(function() c:Disconnect() end) end
-    for _, c in ipairs(watchedFolderConns) do pcall(function() c:Disconnect() end) end
-end)
-
-ThemeManager:SetLibrary(Library)
-SaveManager:SetLibrary(Library)
+---------------- SETTINGS ----------------
+SaveManager:SetLibrary(Fluent)
+InterfaceManager:SetLibrary(Fluent)
 SaveManager:IgnoreThemeSettings()
-SaveManager:SetIgnoreIndexes({ "MenuKey" })
-ThemeManager:SetFolder("MittensHub")
-SaveManager:SetFolder("MittensHub/configs")
+SaveManager:SetIgnoreIndexes({})
+InterfaceManager:SetFolder("MittensHubFluent")
+SaveManager:SetFolder("MittensHubFluent/configs")
+InterfaceManager:BuildInterfaceSection(Tabs.Settings)
 SaveManager:BuildConfigSection(Tabs.Settings)
-ThemeManager:ApplyToTab(Tabs.Settings)
+Tabs.Settings:AddButton({ Title = "Unload Mittens Hub", Callback = function()
+    _G._ShuttingDown = true
+    Fluent:Destroy()
+end })
 
-for k, v in pairs(Theme) do
-    if Options[k] then Options[k]:SetValueRGB(v) end
-    Library.Scheme[k] = v
-end
-Library:UpdateColorsUsingRegistry()
-
--- Never auto-enable features — everything starts OFF (no remembered state)
 task.defer(function()
     Settings.AutoBlock = false
     Settings.AutoBlockBox = false
@@ -2968,11 +2786,6 @@ task.defer(function()
     Settings.SilentCrystal = false
     Settings.SilentDusk = false
     Settings.BS_Enabled = false
-    Settings.EspGen = false
-    Settings.EspKiller = false
-    Settings.EspSurv = false
-    Settings.EspItem = false
-    Settings.EspGear = false
     Settings.GS_Enabled = false
     Settings.Vee_AutoTrick = false
     Settings.Stam_Infinite = false
@@ -2982,13 +2795,39 @@ task.defer(function()
     pcall(stopABBoxLoop)
     pcall(HDT_StopWatcher)
     pcall(GH_Stop)
-    pcall(function()
-        for name, t in pairs(Toggles) do
-            if name ~= "SpinAvatar" and name ~= "Keybinds" then
-                pcall(function() t:SetValue(false) end)
-            end
-        end
-    end)
 end)
 
-notify("Mittens Hub", "Loaded. All features off. Welcome, " .. LP.DisplayName .. "!")
+Window:SelectTab(1)
+notify("Loaded. All features off. Welcome, " .. LP.DisplayName .. "!")
+Fluent:ToggleTransparency(false)
+env.MittensCleanup = function()
+    _G._ShuttingDown = true
+    Fluent:Destroy()
+end
+
+local function style(obj)
+    if obj:GetAttribute("Keep") then return end
+    if obj:IsA("UICorner") then
+        local r = obj.CornerRadius
+        if r.Scale == 0 and r.Offset >= 4 and r.Offset <= 8 then obj.CornerRadius = UDim.new(0, 14) end
+    elseif obj:IsA("UIStroke") then
+        obj.Color, obj.Transparency = ORANGE, 0.55
+    elseif obj:IsA("TextLabel") or obj:IsA("TextButton") or obj:IsA("TextBox") then
+        obj.Font = Enum.Font.FredokaOne
+        if obj.Text == "Mittens Hub" then obj.TextColor3 = ORANGE end
+    end
+end
+for _, obj in ipairs(Fluent.GUI:GetDescendants()) do style(obj) end
+table.insert(conns, Fluent.GUI.DescendantAdded:Connect(function(obj) task.defer(style, obj) end))
+
+local root = Window.Root
+for _, d in ipairs(root:GetDescendants()) do
+    if d:IsA("TextButton") and d.AnchorPoint == Vector2.new(1, 0) and d.Size.X.Offset == 34 then
+        d.Visible = false
+    end
+end
+local border = make("UIStroke", { Parent = root, Thickness = 3, Color = ORANGE })
+make("UICorner", { Parent = root, CornerRadius = UDim.new(0, 14) })
+table.insert(conns, RunService.RenderStepped:Connect(function()
+    border.Transparency = 0.2 + 0.2 * math.sin(os.clock() * 2)
+end))
